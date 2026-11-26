@@ -83,8 +83,15 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
     private var lastNote: String? = null
     private var lastUi: AzulGameUiState? = null
 
-    override fun onCreateBinding(): ActivityAzulGameBinding =
-        ActivityAzulGameBinding.inflate(layoutInflater)
+    /**
+     * 本局最多几个盘子（2/3/4 人 → 5/7/9）。
+     *
+     * 公共区一直按这个数排版：一轮里盘子被一个个拿走时，盘子大小、行列数、区域高度都不动，
+     * 只多出空位；下一轮重新摆满也不会突然一缩一胀。
+     */
+    private var maxPlates = AzulPlate.plateCntForPlayerCnt.last()
+
+    override fun onCreateBinding() = ActivityAzulGameBinding.inflate(layoutInflater)
 
     override fun initView() {
         buildPaints()
@@ -168,7 +175,13 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
         val me = ui.players.firstOrNull { it.mine }
         val others = ui.players.filterNot { it.mine }
 
-        ensureOtherPlayers(others.size)
+        // 座位数是开局定死的：用它**先把空位占出来**（局面还没到也不塌）。
+        // 顺带把"本局最多几个盘子"也定下来。
+        val seats = if (ui.seats >= 2) ui.seats else ui.players.size
+        if (seats in 2..4) maxPlates = AzulPlate.plateCntForPlayerCnt[seats]
+        val otherSlots = (seats - 1).coerceAtLeast(0)
+
+        ensureOtherPlayers(maxOf(otherSlots, others.size))
         others.forEachIndexed { index, player ->
             bindPlayer(
                 binding.azulOthers.getChildAt(index) as AzulPlayerLayout,
@@ -176,9 +189,18 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
                 compact = true,
             )
         }
+        // 还空着的槽位（局面/资料还没到）也照常画，尺寸和真玩家一样，不会等会儿才撑开
+        for (index in others.size until binding.azulOthers.childCount) {
+            bindPlayer(binding.azulOthers.getChildAt(index) as AzulPlayerLayout, null, compact = true)
+        }
         bindPlayer(binding.azulMe, me, compact = false)
 
-        binding.azulPlates.bind(desktop?.plates?.map { plate -> plate.tiles.map(::paintOf) }.orEmpty())
+        // 座位数是开局就定死的（引擎 prepareNewGame 里那份 players），
+        // 所以"本局最多几个盘子"也只在这里算一次，之后一路用它排版。
+        binding.azulPlates.bind(
+            list = desktop?.plates?.map { plate -> plate.tiles.map(::paintOf) }.orEmpty(),
+            maxSlots = maxPlates,
+        )
         binding.azulRedundant.bind(
             tiles = desktop?.redundant?.map(::paintOf).orEmpty(),
             palette = palette,

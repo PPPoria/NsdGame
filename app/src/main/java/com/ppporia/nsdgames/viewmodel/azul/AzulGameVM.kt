@@ -122,6 +122,9 @@ class AzulGameVM : ViewModel() {
                 ?.sortedBy { id -> seatIndex[id] ?: Int.MAX_VALUE }
                 ?.map { id -> playerOf(snapshot, id, known) }
                 .orEmpty(),
+            // 开局的座位数：有局面就用局面的，还没到就用大厅记下的那份。
+            // UI 用它**先把布局占出来**（其他玩家几格、盘子几个），免得快照一到整页重排。
+            seats = snapshot?.desktop?.players?.size?.takeIf { it >= 2 } ?: seatIndex.size,
         )
     }
 
@@ -164,6 +167,11 @@ data class AzulGameUiState(
     val snapshot: AzulSnapshot? = null,
     /** 按座次排好的玩家：昵称、头像、分数、是不是该他动。 */
     val players: List<AzulPlayerUi> = emptyList(),
+    /**
+     * 本局座位数（2..4）。**局面还没到时也能用**（从大厅快照取），
+     * 所以对局页可以在第一帧就把"几个对手、几个盘子"的位置占好，不会先塌一下再撑开。
+     */
+    val seats: Int = 0,
 ) {
     val canAct: Boolean get() = online && snapshot != null
 }

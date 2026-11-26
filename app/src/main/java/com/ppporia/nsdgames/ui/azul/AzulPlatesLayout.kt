@@ -40,7 +40,18 @@ class AzulPlatesLayout @JvmOverloads constructor(
     private var columns = 1
     private var rows = 1
 
-    fun bind(list: List<List<AzulTilePaint>>) {
+    /** 本局的最大盘子数（5 / 7 / 9）：排版一直按它算，界面从开局到结束都不会跳。 */
+    private var slotCount = 0
+
+    /**
+     * **按本局最大盘子数排版**，而不是按"现在还剩几个"。
+     *
+     * 一轮里盘子会一个个被拿走（9 → 8 → … → 0），按剩余数量算的话每一手盘子都会变大，
+     * 下一轮又突然变小——那在玩家眼里就是"布局在跳"。所以格子数钉死在最大值：
+     * 少了的盘子留下空位，盘子大小、行列数、整块区域的高度都不动。
+     */
+    fun bind(list: List<List<AzulTilePaint>>, maxSlots: Int = list.size) {
+        slotCount = maxOf(maxSlots, list.size)
         while (plates.size < list.size) {
             val plate = AzulPlateLayout(context)
             plates.add(plate)
@@ -80,15 +91,17 @@ class AzulPlatesLayout @JvmOverloads constructor(
         setMeasuredDimension(width, height)
 
         val visible = visiblePlates()
-        if (visible.isEmpty() || width <= 0 || height <= 0) {
+        // 排版用"格子数"（本局最大盘子数），不是"还剩几个"
+        val slots = maxOf(slotCount, visible.size)
+        if (slots == 0 || width <= 0 || height <= 0) {
             plateSize = 0
             return
         }
 
         var bestColumns = 1
         var bestCell = 0
-        for (c in 1..visible.size) {
-            val r = (visible.size + c - 1) / c
+        for (c in 1..slots) {
+            val r = (slots + c - 1) / c
             val cellWidth = (width - gap * (c - 1)) / c
             val cellHeight = (height - gap * (r - 1)) / r
             val cell = minOf(cellWidth, cellHeight)
@@ -99,7 +112,7 @@ class AzulPlatesLayout @JvmOverloads constructor(
         }
 
         columns = bestColumns
-        rows = (visible.size + bestColumns - 1) / bestColumns
+        rows = (slots + bestColumns - 1) / bestColumns
         plateSize = bestCell
 
         val spec = MeasureSpec.makeMeasureSpec(plateSize, MeasureSpec.EXACTLY)
