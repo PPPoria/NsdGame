@@ -57,15 +57,31 @@ internal sealed interface LinkFrame {
      *
      * [hostClaim] 非空 = "我要求当房主"。它不是客户端随便填的：房主启动时会现场生成一份凭据，
      * 只有**自己那条回环连接**把手上的凭据带回来才算数（凭据不过网到别人手里）。
+     *
+     * [resume] 非空 = "我是断了回来的，上次你给我的凭据是它"（见 [Welcome.token]）：
+     * 房主会把**同一个身份**还给我，座位、对局局面都跟着一起回来。
+     * 房主如果已经不记得这个凭据了，会直接回一条 [Bye] 让我别再试。
      */
     @Serializable
     @SerialName("hello")
-    data class Hello(val hostClaim: String? = null) : LinkFrame
+    data class Hello(val hostClaim: String? = null, val resume: String? = null) : LinkFrame
 
-    /** 房主分给你的身份：从此这条链路上你叫 [playerId]。 */
+    /**
+     * 房主分给你的身份：从此这条链路上你叫 [playerId]。
+     *
+     * [token] 是"以后断了还认得你"的凭据（只在内存里、只在本条链路上用）；客户端存着，
+     * 下次重连时放进 [Hello.resume]。
+     *
+     * [resumed] = 这次是**重连**回来的（身份没变），不是新报到——客户端据此决定是否要
+     * 装作"刚拿到身份"（不该重放 `onLinked`，而是要重新对齐各频道的状态）。
+     */
     @Serializable
     @SerialName("welcome")
-    data class Welcome(val playerId: String) : LinkFrame
+    data class Welcome(
+        val playerId: String,
+        val token: String? = null,
+        val resumed: Boolean = false,
+    ) : LinkFrame
 
     @Serializable
     @SerialName("ping")

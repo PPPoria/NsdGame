@@ -97,6 +97,17 @@ class LobbyChannel internal constructor(
         }
     }
 
+    /**
+     * 掉线的人连回来了（身份没变，座位房主一直替他留着）。
+     *
+     * 他断的这段时间里发出去的快照他都没收到，所以这里**只给他补一份最新的**——
+     * 别人那份还是对的，不用打扰。
+     */
+    override fun onPeerResumed(playerId: String) {
+        val payload = snapshotPayload() ?: return
+        out?.sendTo(playerId, payload)
+    }
+
     override fun onCommand(player: PlayerRef, payload: JsonElement?) {
         if (lobby == null) return // 纯客户端收到命令说明对端搞错了，忽略
         val command = LobbyProtocol.decodeCommand(payload) ?: return
@@ -154,11 +165,18 @@ class LobbyChannel internal constructor(
 
     private fun publish() {
         val current = lobby ?: return
-        val snapshot = current.snapshot()
-        val payload = LobbyProtocol.encodeSnapshot(snapshot)
         // 只发给**房间成员**：链路里报到过、但还没进房（或刚被拒/刚被踢）的人不该看到房间状态
-        val members = snapshot.players.mapTo(HashSet(snapshot.players.size)) { it.id }
+        val (payload, members) = synchronized(lock) {
+            val snapshot = current.snapshot()
+            LobbyProtocol.encodeSnapshot(snapshot) to snapshot.players.mapTo(HashSet()) { it.id }
+        }
         out?.broadcastEach { id -> if (id in members) payload else null }
+    }
+
+    /** 同一份快照，只给一个人（他掉线期间错过了好几次）。纯客户端没有服务器半边，返回 `null`。 */
+    private fun snapshotPayload(): JsonElement? {
+        val current = lobby ?: return null
+        return LobbyProtocol.encodeSnapshot(synchronized(lock) { current.snapshot() })
     }
 
     private fun reject(playerId: String, reason: String) {

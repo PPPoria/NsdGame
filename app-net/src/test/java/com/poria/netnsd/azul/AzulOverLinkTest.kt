@@ -262,6 +262,45 @@ class AzulOverLinkTest {
     }
 
     @Test(timeout = 40_000)
+    fun `对局中途掉线再连回来：身份不变，局面自动补齐`() {
+        val host = startHost()
+        val (first, firstChannel) = joinGuest(host.port)
+
+        try {
+            await(message = "报到没完成") { host.link.state.value.players.size == 2 }
+            val order = listOf(host.link.playerId, first.playerId)
+            val server = AzulChannel(seatOrder = order)
+            host.link.register(server)
+            first.register(firstChannel)
+
+            await(message = "没拿到局面") { firstChannel.state.value.snapshot != null }
+            val firstId = first.playerId
+
+            // 客人"息屏"了：socket 断掉，链路自己重连回来
+            first.dropConnectionForTest()
+            await(message = "客人没连回来") {
+                first.state.value.connected && !first.state.value.reconnecting
+            }
+            assertEquals("身份不变", firstId, first.playerId)
+
+            // 他掉线的这段时间房主继续走棋：局面已经往前走了
+            val beforeMove = server.state.value.snapshot!!
+            val plate = beforeMove.desktop.plates.first()
+            send(host.link, AzulProtocol.Command.TakeFromPlate(row = 0, tile = plate.tiles.first(), plate = plate.tiles))
+            await(message = "房主那步没生效") { server.state.value.snapshot?.seq != beforeMove.seq }
+
+            // 客人重新对齐到了服务器那份（服务器在 onPeerResumed 里补推了整份局面）
+            await(message = "客人没对齐到最新局面：${firstChannel.state.value.snapshot}") {
+                firstChannel.state.value.snapshot == server.state.value.snapshot
+            }
+            assertEquals("座位没变，还能接着打", order[1], server.state.value.snapshot!!.actPlayer)
+        } finally {
+            first.close()
+            host.link.close()
+        }
+    }
+
+    @Test(timeout = 40_000)
     fun `拿砖时 row 越界这类非法操作会被引擎挡下并回一句原因`() {
         val host = startHost()
         val (first, firstChannel) = joinGuest(host.port)

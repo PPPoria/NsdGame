@@ -115,6 +115,17 @@ class AzulChannel internal constructor(
         _state.update { it.copy(myId = localId) }
     }
 
+    /**
+     * 掉线的人连回来了：他错过的那几步局面得补上。
+     *
+     * 不用 `sendTo` 单发——客户端只认**不带落款**（`from == null`）的帧，单发的会被它按规则丢掉
+     * （见 `onEvent` 的注释）。局面本来就是整份公开的，直接再广播一遍最省事。
+     */
+    override fun onPeerResumed(playerId: String) {
+        if (engine == null) return
+        synchronized(lock) { publish() }
+    }
+
     // ── 服务器半边 ──────────────────────────────────────────────────────────
 
     override fun onCommand(player: PlayerRef, payload: JsonElement?) {

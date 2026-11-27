@@ -156,10 +156,12 @@ data class AzulSnapshot(
 | `attach(out: LinkOut)` | 注册时一次，**早于任何消息** | 存下发件箱 `out` |
 | `onLinked(localId)` | 服务器给本机分了身份之后（注册晚于报到时会立刻补一次） | 记下"我是谁"（`myId`） |
 | `onPeerJoined(player)` | 有人报到（服务器自己那条回环连接也算一次） | **服务器侧**：给新人补一份当前快照 |
+| `onPeerResumed(playerId)` | 掉线的人**连回来了**，身份没变（座位房主一直留着） | **服务器侧**：把他错过的那份状态补给他（`lobby`/`azul` 都是这么做的） |
+| `onLinkRestored()` | **客户端侧**：本机链路重连回来了，身份没变 | 需要"自己拉一次"的频道才重写（服务器已经会补推） |
 | `onCommand(player, payload)` | **服务器侧**收到 | 解码命令 → 校验 → 改状态 → 推快照 |
 | `onEvent(payload, from)` | **客户端侧**收到 | 解码事件 → 更新 `StateFlow` |
-| `onPeerLeft(playerId)` | 那个人走了（退出/被踢/心跳超时） | **服务器侧**：把他移出对局并推快照 |
-| `onLinkClosed(reason)` | 本机链路关了 | 取消自己的 scope，状态落 `CLOSED` + 原因 |
+| `onPeerLeft(playerId)` | 那个人**真的走了**（自己退出/被踢/宽限期过了还没回来） | **服务器侧**：把他移出对局并推快照 |
+| `onLinkClosed(reason)` | 本机链路关了（重连失败也算） | 取消自己的 scope，状态落 `CLOSED` + 原因 |
 
 **方向由"从哪条连接收到"决定，帧里没有"命令/推送"字段**：
 同一份 payload，在服务器侧的 Handler 走 `onCommand`，在客户端侧的 Handler 走 `onEvent`。
@@ -192,7 +194,10 @@ data class AzulSnapshot(
 
 - **别想自己造链路**：`TcpLink` 的构造器和 `host/join/close` 都是 `internal`，
   `:app` 里写 `TcpLink()` 或 `link.close()` 直接编译不过。连接只有一个入口：`Session.host/join/leave`。
-- **别自己做心跳/重连**：心跳在链路里（10 秒 ping、25 秒超时），业务频道不掺和。
+- **别自己做心跳/重连**：心跳和重连都在链路里（10 秒 ping、25 秒超时、断了自动带凭据接回来），
+  业务频道只重写 `onPeerResumed` / `onLinkRestored` 来补齐自己的状态。
+- **补状态用 `broadcast`，别用 `sendTo`**：客户端侧的频道通常只认"不带落款"的帧
+  （比如 `azul` 只信 `from == null` 的局面，防止别人伪造棋盘），而 `sendTo` 是要盖落款的。
 - **别在回调里干重活**：回调跑在读线程上，你在这里睡一秒，这条连接就堵一秒。
   块传输那类活丢到频道自己的 `CoroutineScope(SupervisorJob() + Dispatchers.IO)` 里（`BlobChannel` 就是样板）。
 

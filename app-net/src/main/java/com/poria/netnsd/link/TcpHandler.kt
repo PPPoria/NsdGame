@@ -43,6 +43,23 @@ interface TcpHandler {
     /** 有人报到了（房主自己走回环报到也算一次）。 */
     fun onPeerJoined(player: PlayerRef) {}
 
+    /**
+     * 服务端方向：刚刚掉线的 [playerId] **又连回来了**，身份没变（房主替他保留着座位）。
+     *
+     * 他掉线期间错过的东西不会再自动重来（比如 `lobby` 的快照、`azul` 的局面都是"变了才推"），
+     * 所以这里该把**当前状态补一份给他**（用 `out.sendTo(playerId, …)`）。
+     * 不是新加入：不要重复 `onPeerJoined` 该做的事（比如重新分座位）。
+     */
+    fun onPeerResumed(playerId: String) {}
+
+    /**
+     * 客户端方向：本机这条链路**重连回来**了，身份还是原来那个。
+     *
+     * 服务器会主动把状态补给你（见 [onPeerResumed]），所以多数频道不用做事；
+     * 需要"自己拉一次"的频道（比如要发 `sync`）可以在这里做。
+     */
+    fun onLinkRestored() {}
+
     /** 服务端方向：某个客人发来一条本频道的负载。 */
     fun onCommand(player: PlayerRef, payload: JsonElement?) {}
 

@@ -3,6 +3,7 @@ package com.poria.netnsd.link
 import com.poria.net.Peer
 import com.poria.net.PeerListener
 import com.poria.net.Tcp
+import com.poria.net.TcpServer
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.JsonElement
@@ -11,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -32,6 +34,8 @@ class TcpLinkTest {
         val left = LinkedBlockingQueue<String>()
         val closed = LinkedBlockingQueue<String>()
         val linked = LinkedBlockingQueue<String>()
+        val resumed = LinkedBlockingQueue<String>()
+        val restored = LinkedBlockingQueue<String>()
 
         override fun attach(out: LinkOut) {
             this.out = out
@@ -43,6 +47,14 @@ class TcpLinkTest {
 
         override fun onPeerJoined(player: PlayerRef) {
             joined += player
+        }
+
+        override fun onPeerResumed(playerId: String) {
+            resumed += playerId
+        }
+
+        override fun onLinkRestored() {
+            restored += "restored"
         }
 
         override fun onCommand(player: PlayerRef, payload: JsonElement?) {
@@ -62,6 +74,16 @@ class TcpLinkTest {
         }
 
         fun pollLinked(): String? = linked.poll(5, TimeUnit.SECONDS)
+    }
+
+    /** 等到 [block] 为真；超时就红。 */
+    private fun await(timeoutMs: Long = 10_000, message: String = "等超时了", block: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (block()) return
+            Thread.sleep(10)
+        }
+        fail(message)
     }
 
     /** 房主 + 一个客人连好了、handler 也注册好了。用完记得 close。 */
@@ -425,7 +447,8 @@ class TcpLinkTest {
     @Test(timeout = 30_000)
     fun `不回心跳的对端会被断开`() {
         val hostHandler = Recorder("test")
-        val host = TcpLink(beatIntervalMs = 100, timeoutMs = 500)
+        // 宽限期调小：这里要看的还是"不吭声的人会被断开"，只是断开之后身份先留一会儿
+        val host = TcpLink(beatIntervalMs = 100, timeoutMs = 500, resumeGraceMs = 800)
         host.register(hostHandler)
         val port = host.host(0)
 
@@ -437,6 +460,122 @@ class TcpLinkTest {
             assertTrue("房主分了身份：$reported", reported != null)
             assertEquals(2, awaitJoins(hostHandler, 2).size)
             assertEquals(reported, hostHandler.left.poll(15, TimeUnit.SECONDS))
+        } finally {
+            raw.close()
+            host.close()
+        }
+    }
+
+    // ── 掉线 / 重连 ─────────────────────────────────────────────────────────
+
+    @Test(timeout = 30_000)
+    fun `客人掉线会自己连回来，身份和座位都不变`() {
+        val hostHandler = Recorder("test")
+        val guestHandler = Recorder("test")
+        val (host, guest, _) = connectPair(
+            hostHandler = hostHandler,
+            guestHandler = guestHandler,
+            beatMs = 200,
+            timeoutMs = 2_000,
+        )
+
+        try {
+            assertEquals(setOf(host.playerId, guest.playerId), awaitJoins(hostHandler, 2))
+            val guestId = guest.playerId
+
+            // 像息屏被系统掐掉那样：只断 socket，不关链路
+            guest.dropConnectionForTest()
+
+            await(message = "客人没连回来：${guest.state.value}") {
+                guest.state.value.connected && !guest.state.value.reconnecting
+            }
+            assertEquals("重连之后还是同一个身份", guestId, guest.playerId)
+            await(message = "房主那边没把座位还给他") { host.state.value.offlineIds.isEmpty() }
+            assertEquals("房主从没把他请出去过", 0, hostHandler.left.size)
+            assertEquals("座位还是两个人的", 2, host.state.value.players.size)
+            assertEquals(
+                "房主的频道没收到「他又连回来了」",
+                guestId,
+                hostHandler.resumed.poll(5, TimeUnit.SECONDS),
+            )
+            assertEquals(
+                "客人的频道也知道自己重连了",
+                "restored",
+                guestHandler.restored.poll(5, TimeUnit.SECONDS),
+            )
+            assertTrue("链路照常能用", guest.state.value.connected && host.state.value.connected)
+        } finally {
+            guest.close()
+            host.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `房主不认这份凭据就会说清楚，客人不再重连`() {
+        // 一个只认"第一次报到"的假房主：第二次（带凭据的）直接用 BYE 请他走
+        val hellos = LinkedBlockingQueue<LinkFrame.Hello>()
+        val listener = object : PeerListener {
+            override fun onLine(peer: Peer, line: String) {
+                val frame = LinkCodec.decode(line) ?: return
+                val hello = LinkCodec.decodeLinkMessage(frame.p) as? LinkFrame.Hello ?: return
+                hellos += hello
+                val reply = if (hello.resume == null) {
+                    LinkFrame.Welcome(playerId = "p1", token = "t1")
+                } else {
+                    LinkFrame.Bye("房主已经不认得你了")
+                }
+                peer.send(LinkCodec.encode(Frame(ns = LINK_NS, p = LinkCodec.encode(reply))))
+            }
+        }
+        val server = TcpServer(0, listener).start()
+
+        val handler = Recorder("test")
+        val guest = TcpLink(beatIntervalMs = 200, timeoutMs = 2_000)
+        guest.register(handler)
+
+        try {
+            guest.join("127.0.0.1", server.localPort)
+            assertEquals("p1", guest.playerId)
+            assertEquals("第一次报到不带凭据", null, hellos.poll(5, TimeUnit.SECONDS)?.resume)
+
+            guest.dropConnectionForTest()
+
+            // 重连时会带上凭据
+            assertEquals("t1", hellos.poll(10, TimeUnit.SECONDS)?.resume)
+            // 房主一拒绝，链路就收摊了：不重连、也不装没事
+            assertEquals("房主已经不认得你了", handler.closed.poll(5, TimeUnit.SECONDS))
+            assertFalse("不该再试着连第三次", hellos.poll(1_500, TimeUnit.MILLISECONDS) != null)
+            assertFalse(guest.state.value.reconnecting)
+            assertFalse(guest.state.value.connected)
+        } finally {
+            guest.close()
+            server.stop()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `超时的客人先保留座位，宽限期过了才真的请出去`() {
+        val hostHandler = Recorder("test")
+        val host = TcpLink(beatIntervalMs = 100, timeoutMs = 300, resumeGraceMs = 1_500)
+        host.register(hostHandler)
+        val port = host.host(0)
+
+        // 只会报到、不回 pong 的裸客户端 = "手机没了，socket 也半死不活"
+        val (raw, rawId) = rawClient(port)
+
+        try {
+            val id = rawId.poll(5, TimeUnit.SECONDS)!!
+            assertEquals(2, awaitJoins(hostHandler, 2).size)
+
+            await(message = "房主没把他标成离线：${host.state.value}") {
+                host.state.value.offlineIds.contains(id)
+            }
+            assertTrue("宽限期内座位还留着", host.state.value.players.any { it.id == id })
+            assertTrue("宽限期内不该请人出去", hostHandler.left.isEmpty())
+
+            // 宽限期（1.5s）过了才真的走人
+            assertEquals(id, hostHandler.left.poll(15, TimeUnit.SECONDS))
+            assertFalse("座位收回了", host.state.value.players.any { it.id == id })
         } finally {
             raw.close()
             host.close()

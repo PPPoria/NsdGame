@@ -32,6 +32,19 @@ link.playerId = "p1"               // 身份是房主分的；各频道的 onLin
   服务端比对上了才打 `isHost`。凭据不上别人的手，所以客户端自称房主没用。
 - **心跳归链路**：默认 10 秒 ping 一次、25 秒没收到任何帧就断开那条连接（局域网里手机直接消失
   不会有 FIN，只能靠应用层心跳发现）。房主断开 = 房间解散。
+- **断了会自己接回来**：报文会断，身份不该跟着断（座位、对局局面都挂在 id 上）。
+  客人侧意外断线**不关链路**，带着房主发的凭据（`hello.resume`）0.5s→4s 退避重连，
+  拿回**同一个 id**；房主侧替他**保留座位** `DEFAULT_RESUME_GRACE_MS`（默认 5 分钟），
+  期间 `LinkState.offlineIds` 里有他。三种结束要分清：
+
+  | 情况 | 结果 |
+  |---|---|
+  | EOF / 心跳超时 / socket 被系统收走 | 自动重连，身份不变，各频道收 `onPeerResumed`（服务器侧）/ `onLinkRestored`（客户端侧）并补齐状态 |
+  | 收到 `bye`（被踢、版本不认、房主不记得这个凭据） | **不重连**，链路收摊，原因进 `note` |
+  | `close()`（自己离开 / 房主收摊） | **不重连** |
+  | 宽限期过了 | 房主收回座位（`onPeerLeft`）；客人重连失败后带原因关闭 |
+- **房主自己那条回环连接不参与超时判定**：本机活着它就活着，而息屏回来所有时间戳都是旧的，
+  按时间戳判会把整个房间误杀。
 - **发送不在链路锁里做**：先把 peer 快照拍出来，锁外写 socket，一个卡死的对端堵不住整条链路。
 - 链路**不碰 NSD**（那是 Android），所以 `TcpLink` 能在 JVM 上直接跑单测。
 
@@ -68,7 +81,7 @@ guest-2 的 Handler 收到：onEvent(payload, from = "guest-1")
 |---|---|---|
 | `link/Frame` | `Frame` + `_link` 小协议 + `LinkCodec`（编解码/版本） | ✅ |
 | `link/TcpHandler` | `PlayerRef` / `TcpHandler` / `LinkOut`（频道的收发契约） | — |
-| `link/TcpLink` | socket、peer 身份、路由、心跳、中转、关闭 | ✅ 真 socket |
+| `link/TcpLink` | socket、peer 身份、路由、心跳、中转、断线重连 + 座位保留、关闭 | ✅ 真 socket |
 | `blob/BlobChannel` | `ns = "blob"` 的常驻频道：**谁有谁发**、3KB 分块、下载进度/完成/失败 | ✅ 真 socket |
 | `blob/BlobStore` | 内容寻址的图片仓库（房主和客户端共用）：sha1、分块拼装、hash 校验、LRU | ✅ |
 | `blob/BlobFrames` | `blob` 频道的负载（want / chunk / missing / failed）+ 分块读文件 | — |

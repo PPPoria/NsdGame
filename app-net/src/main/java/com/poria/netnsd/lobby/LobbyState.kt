@@ -138,11 +138,15 @@ data class LobbyState(
  *
  * 大厅快照由 `lobby` 频道给，链路状态和图片可用性是另外两条流，只有 UI 需要它们叠在一起。
  * 这条注释就是它该放哪儿的答案：**拼装归 UI 层（VM），不归任何一个频道**。
+ *
+ * 正在重连时（[TcpLink.LinkState.reconnecting]）连接状态仍是 `ONLINE`——房间和快照都还在，
+ * 只是这一秒没有 socket；这时候把链路那句话顶上来，页面上才有"正在重连…"可看。
  */
 fun LobbyState.mergedWith(link: TcpLink.LinkState, blobs: Set<String>): LobbyState {
     val mergedNote = when {
         phase == SessionPhase.CLOSED -> note ?: link.note
         phase == SessionPhase.CONNECTING -> link.note
+        link.reconnecting -> link.note ?: note
         else -> note
     }
     return copy(note = mergedNote, availableBlobs = blobs)

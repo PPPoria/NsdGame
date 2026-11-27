@@ -186,4 +186,43 @@ class LobbyOverLinkTest {
             host.link.close()
         }
     }
+
+    @Test(timeout = 40_000)
+    fun `客人掉线又连回来：座位和身份都还在，不用重新进房`() {
+        val host = startHost()
+        val (guest, guestChannel) = joinGuest(host.port)
+
+        try {
+            awaitSnapshot(guestChannel)
+            val guestId = guest.playerId
+            assertEquals(2, host.channel.state.value.snapshot!!.players.size)
+
+            // 断开（不道别）→ 链路自己重连，房主替他保留座位
+            guest.dropConnectionForTest()
+
+            await(message = "客人没连回来") {
+                guest.state.value.connected && !guest.state.value.reconnecting
+            }
+            // 服务器这次没让人走：座位还在，而且是同一个 id
+            await(message = "名册不该变：${host.channel.state.value.snapshot?.players}") {
+                host.channel.state.value.snapshot?.players?.map { it.id } ==
+                    listOf(host.link.playerId, guestId)
+            }
+            assertEquals(
+                "重连之后座位没变",
+                1,
+                host.channel.state.value.snapshot!!.player(guestId)?.seat,
+            )
+            // 客人的大厅状态也自动回来了（服务器在 onPeerResumed 里补了一份快照）
+            await(message = "客人没收到补的那份快照") {
+                guestChannel.state.value.phase == SessionPhase.ONLINE &&
+                    guestChannel.state.value.snapshot?.player(guestId) != null
+            }
+            assertEquals("身份没变", guestId, guestChannel.state.value.myId)
+            assertNull("不该留一句「你已经在这间房里了」", guestChannel.state.value.note)
+        } finally {
+            guest.close()
+            host.link.close()
+        }
+    }
 }

@@ -37,7 +37,7 @@ app-net/                  局域网层：发现（NSD）+ 链路（路由）+ �
     ServiceDiscovery.kt   搜"谁开了房间" → FoundHost(ip, port)（resolve 单飞队列）
     link/Frame.kt         ★ 链路帧：FRAME|{v,ns,to,from,p} + `_link` 小协议（hello/welcome/ping/pong/bye）
     link/TcpHandler.kt    ★ 频道契约：PlayerRef / TcpHandler / LinkOut（发件箱）
-    link/TcpLink.kt       ★ 链路：socket、peer 身份、按 ns 路由、心跳、中转、关闭（不碰 NSD，可 JVM 测）
+    link/TcpLink.kt       ★ 链路：socket、peer 身份、按 ns 路由、心跳、中转、断线重连/座位保留、关闭（不碰 NSD，可 JVM 测）
     blob/BlobChannel.kt   ★ 图片频道（ns=blob）：谁有谁发、3KB 分块、进度/完成/失败
     blob/BlobCommands.kt  图片的通用用法（`Session.imageFile/requestImage/images/imageProgress`）
     blob/BlobStore.kt     ★ 图片仓库：内容寻址（sha1）、分块拼装、hash 校验、LRU 配额
@@ -54,7 +54,7 @@ app-net/                  局域网层：发现（NSD）+ 链路（路由）+ �
     azul/AzulChannel.kt    ★ `azul` 频道：服务器半边（引擎走一步→推局面）+ 客户端半边（局面→AzulGameState）
     azul/AzulCommands.kt   对局动作（`Session.takeFromPlate/…`、`Session.discardFromPlate/…`）
   Session.kt              ★ 进程级连接持有者：唯一那条 `TcpLink` + blob/profile/lobby 频道 + 对局频道（`ensureAzul`）+ NSD 广播
-  src/test/java/com/poria/netnsd/   帧路由/中转/心跳 + 图片/大厅/资料/对局频道（真 socket，JVM 直接跑）
+  src/test/java/com/poria/netnsd/   帧路由/中转/心跳/重连 + 图片/大厅/资料/对局频道（真 socket，JVM 直接跑）
   （详见 app-net/README.md）
 
 base/                     Android 基础设施（可复用的，跟游戏无关）
@@ -259,13 +259,13 @@ link.join(ip, port)
   → 停 1.5 秒让人看结算 → `nextRoundOrFinishGame()`。**没有"下一轮"这条命令**，
   客户端连按钮都不用做。
 
-## 退到后台不掉线：`SessionService`（前台服务）
+## 退到后台不掉线：`SessionService`（前台服务）+ 链路自动重连
 
 链路是靠心跳发现断线的：**每 10 秒 ping、25 秒没动静就断开**（`TcpLink`）。而 Android 在后台会
 **冻结进程**（Doze / App Standby / 各家省电策略）——一冻结，心跳协程跑不动，**对面** 25 秒后
-就判定你掉线，切回前台看到的就是"连接断了"。
+就判定你掉线。两道防线，缺一不可：
 
-所以只要有一条链路活着，就挂一个前台服务稳住进程：
+1. **别被冻住**：只要有一条链路活着，就挂一个前台服务稳住进程：
 
 ```kotlin
 SessionService.start(this)   // RoomsActivity 连上房间、跳去房间页之前
@@ -279,6 +279,21 @@ SessionService.stop(this)    // RoomsActivity.onStart（那里同时 session.lea
 - manifest 里声明了 `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_DATA_SYNC`
   （API 34+ 要求 `foregroundServiceType="dataSync"`）和 `POST_NOTIFICATIONS`
   （33+ 没授权的话服务照跑，只是那条通知不显示）。
+
+2. **就算断了也要自己接回来**：报文会断，**身份不该跟着断**（座位、对局局面都挂在 id 上）。
+   所以客人侧意外断线时**不关链路**，带着房主发的凭据（`Hello.resume`）退避重连，
+   拿回**同一个 id**；房主侧也不马上请人出去，而是替他保留座位
+   （`DEFAULT_RESUME_GRACE_MS`，默认 5 分钟），人回来就把状态补给他。
+
+   | 情况 | 结果 |
+   |---|---|
+   | EOF / 心跳超时 / socket 被系统收走 | 客人自动重连（0.5s→4s 退避），身份不变，各频道收 `onPeerResumed` / `onLinkRestored` 并补齐状态 |
+   | 收到房主的 `bye`（被踢、版本不对、房主不认得你了） | **不重连**，链路收摊，原因进 `note` |
+   | 客人自己离开 / 房主收摊（`close()`） | **不重连** |
+   | 宽限期过了还没回来 | 房主把座位收回（`onPeerLeft`），客人那边重连失败后带着原因关闭 |
+
+   重连期间 `LinkState.reconnecting = true`，大厅状态仍是 `ONLINE`（房间和快照都还在），
+   只是 `note` 会变成"正在重连…"，页面照旧显示房间，不用重建。
 
 ## 还没做的
 
