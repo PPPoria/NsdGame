@@ -48,6 +48,8 @@ data class AzulDesktop internal constructor(
     ): AzulDesktop {
         val workspace = workspaces[player]
         check(workspace != null) { "没有这个玩家" }
+        // 起始玩家标记不是砖：跟着"从中枢拿的那一次"自动算进惩罚区（见 AzulWorkspace.add 的 isFirstAct）
+        check(tile != Tile.FirstAct) { "起始玩家标记不能当砖拿" }
 
         val newRedundant = redundant.filter { it != tile }
         val quantity = redundant.count { it == tile }
@@ -55,6 +57,7 @@ data class AzulDesktop internal constructor(
             redundant = newRedundant,
             workspaces = workspaces + (player to workspace.add(
                 row, tile, quantity,
+                // 先手砖：本轮还没人从中央拿过砖（谁的惩罚区里都还没有它）→ 这次拿的人顺带拿走
                 nextRoundFirstActPlayer == null
             ))
         )
@@ -114,6 +117,9 @@ data class AzulWorkspace internal constructor(
     val score: Int = 0
 ) {
     internal fun add(row: Int, tile: Tile, quantity: Int, isFirstAct: Boolean): AzulWorkspace {
+        check(row in 0..4) { "row 必须在 0 到 4 之间" }
+        // 墙面上这一行已经有这个颜色了 → 放进去会在回合结算"嵌墙"时炸掉，必须当场拒绝
+        check(wall.grid[row].none { it == tile }) { "第 ${row + 1} 行的墙上已经有这种颜色的砖了" }
         val (newFloor, punishmentTiles) = floor.add(row, tile, quantity)
         return copy(
             floor = newFloor,

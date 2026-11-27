@@ -2,6 +2,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!--
+      前台服务：把"有链路时进程要在后台活着"这件事交给系统管。
+      链路靠心跳发现断线（10 秒 ping / 25 秒超时），进程一被冻结心跳就停，
+      对面 25 秒后判你掉线——所以后台必须让进程可运行（见 SessionService）。
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- API 33+ 通知要授权；没授权服务照跑，只是那条常驻通知不显示 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".App"
         android:allowBackup="true"
@@ -12,6 +22,11 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.NsdGames">
+        <!-- 稳住进程：没有逻辑，只负责"房间/对局还在时别被系统收走" -->
+        <service
+            android:name=".service.SessionService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!--
           对局页锁竖屏：4 人局在竖屏里"我的棋盘 + 公共区"能同时站住（横屏时公共区只剩 ~140dp 高，
           盘子会挤成两行薄的）。configChanges 跟着房间页一起配：转屏/分屏变化不重建 Activity，

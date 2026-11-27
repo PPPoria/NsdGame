@@ -47,9 +47,9 @@ class AzulEngine {
     /** Api */
 
     val state = _state.asStateFlow()
-    val availableTileCnt: Int get() = nextTileList.size
+    //val availableTileCnt: Int get() = nextTileList.size
     val nowCanFinishRound: Boolean get() = canFinishRound(_state.value)
-    val nowNextRoundFirstActPlayer: String? get() = _state.value.desktop.nextRoundFirstActPlayer
+    //val nowNextRoundFirstActPlayer: String? get() = _state.value.desktop.nextRoundFirstActPlayer
 
     fun prepareNewGame(players: Set<String>) {
         check(players.size in 2..4) { "游戏玩家数量必须为 2 到 4 人" }
@@ -80,14 +80,7 @@ class AzulEngine {
         check(old.phase == AzulPhase.Preparing) { "必须在准备阶段后才能开始游戏" }
         check(old.desktop.players.sorted() == seqPlayers.sorted()) { "和准备时的玩家不匹配" }
         this.seqPlayer = seqPlayers
-        val (desktop, rt) = old.desktop.placePlates(
-            ArrayList<AzulPlate>().also {
-                repeat(AzulPlate.plateCntForPlayerCnt[seqPlayer.size]) { _ ->
-                    if (nextTileList.size == 0) return@repeat
-                    it.add(AzulPlate(gainTile()))
-                }
-            }
-        )
+        val (desktop, rt) = old.desktop.placePlates(dealPlates(seqPlayer.size))
         recycleTiles(rt)
         old.copy(
             seq = old.seq + 1,
@@ -146,16 +139,41 @@ class AzulEngine {
 
     fun nextRoundOrFinishGame() = _state.update { old ->
         check(old.phase == AzulPhase.RoundScore) { "必须在 RoundScore 执行" }
-        val nextRound = old.copy(
+        if (canFinishGame(old)) {
+            return@update old.copy(
+                seq = old.seq + 1,
+                phase = AzulPhase.EndSpecialScore,
+                desktop = old.desktop.finishGame()
+            )
+        }
+        // 开下一轮：**必须重新摆工厂盘**。只把 phase 改回 RoundPlaying 会让牌桌空着，
+        // 于是 nowCanFinishRound 立刻又是 true，回合会原地打转（牌永远发不出来）。
+        val plates = dealPlates(old.desktop.players.size)
+        if (plates.isEmpty()) {
+            // 袋子空了：一块砖都发不出来 → 这一轮根本没法开始，直接进终局结算（否则会卡死）
+            return@update old.copy(
+                seq = old.seq + 1,
+                phase = AzulPhase.EndSpecialScore,
+                desktop = old.desktop.finishGame()
+            )
+        }
+        val (desktop, rt) = old.desktop.placePlates(plates)
+        recycleTiles(rt)
+        old.copy(
             seq = old.seq + 1,
-            phase = AzulPhase.RoundPlaying
-        )
-        if (!canFinishGame(old)) return@update nextRound
-        nextRound.copy(
-            phase = AzulPhase.EndSpecialScore,
-            desktop = old.desktop.finishGame()
+            phase = AzulPhase.RoundPlaying,
+            desktop = desktop
         )
     }
+
+    /** 按人数摆一轮的工厂盘；袋子空了就少摆几个盘（不补假牌）。 */
+    private fun dealPlates(playerCount: Int): List<AzulPlate> =
+        ArrayList<AzulPlate>().also { plates ->
+            repeat(AzulPlate.plateCntForPlayerCnt[playerCount]) { _ ->
+                if (nextTileList.isEmpty()) return@repeat
+                plates.add(AzulPlate(gainTile()))
+            }
+        }
 }
 
 @Serializable

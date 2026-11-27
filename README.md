@@ -72,7 +72,8 @@ app/                      唯一的应用模块：UI + MVI 的 ViewModel
     ui/room/MessageAdapter.kt    聊天列表（自己的靠右、别人的靠左带昵称）
     ui/room/RoomSettingsSheet.kt 底部弹出的房间设置（选游戏 / 牌桌人数 / 玩法开关）
     ui/room/SeatSheet.kt         点座位弹出的动作面板（入座 / 换座 / 请人离开）
-    ui/azul/AzulGameActivity.kt  对局页（**还是空壳**：布局和画盘子的活没写）
+    ui/azul/AzulGameActivity.kt  对局页（棋盘画面）
+    service/SessionService.kt    ★ 前台服务：有链路时稳住进程，别让系统把心跳冻掉
     ui/Avatars.kt                头像处理：居中裁正方形 + 缩到 ≤512px + WebP
     viewmodel/rooms/RoomsVM.kt   ★ 首页的 MVI ViewModel：建连接、昵称防抖落盘、房间列表、头像编码
     viewmodel/room/RoomVM.kt     ★ 房间的 MVI ViewModel：拼 lobby/profile/link/blob 四条流 → RoomUiState
@@ -258,8 +259,30 @@ link.join(ip, port)
   → 停 1.5 秒让人看结算 → `nextRoundOrFinishGame()`。**没有"下一轮"这条命令**，
   客户端连按钮都不用做。
 
-**还没做的**：`AzulGameActivity` 的布局和画盘子的逻辑（`activity_azul_game.xml` 还是空的），
-以及"一局打完 → 回大厅 → 再来一局"（现在大厅会一直停在 `Playing`）。
+## 退到后台不掉线：`SessionService`（前台服务）
+
+链路是靠心跳发现断线的：**每 10 秒 ping、25 秒没动静就断开**（`TcpLink`）。而 Android 在后台会
+**冻结进程**（Doze / App Standby / 各家省电策略）——一冻结，心跳协程跑不动，**对面** 25 秒后
+就判定你掉线，切回前台看到的就是"连接断了"。
+
+所以只要有一条链路活着，就挂一个前台服务稳住进程：
+
+```kotlin
+SessionService.start(this)   // RoomsActivity 连上房间、跳去房间页之前
+SessionService.stop(this)    // RoomsActivity.onStart（那里同时 session.leave()）
+```
+
+- 服务本身**不碰网络**：链路始终在 `App.session` 上，它只负责"别让系统把进程收走"；
+- `START_NOT_STICKY`：进程被杀了不自愈，免得复活一个没有会话的空服务；
+- 常驻通知里显示房间名（现读 `session.connection?.lobby…snapshot?.roomName`），
+  点一下回首页；通道是低优先级、不响铃、不打扰；
+- manifest 里声明了 `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_DATA_SYNC`
+  （API 34+ 要求 `foregroundServiceType="dataSync"`）和 `POST_NOTIFICATIONS`
+  （33+ 没授权的话服务照跑，只是那条通知不显示）。
+
+## 还没做的
+
+- **一局打完 → 回大厅 → 再来一局**：现在大厅会一直停在 `Playing`，`closeAzul()` 还没有调用点。
 
 ## 跑起来
 

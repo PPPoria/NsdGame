@@ -14,6 +14,7 @@ import com.poria.netnsd.lobby.SessionPhase
 import com.ppporia.nsdgames.App
 import com.ppporia.nsdgames.R
 import com.ppporia.nsdgames.databinding.ActivityRoomBinding
+import com.ppporia.nsdgames.service.SessionService
 import com.ppporia.nsdgames.ui.azul.AzulGameActivity
 import com.ppporia.nsdgames.viewmodel.room.RoomUiState
 import com.ppporia.nsdgames.viewmodel.room.RoomVM
@@ -115,6 +116,12 @@ class RoomActivity : BaseActivity<ActivityRoomBinding>() {
      * 键盘弹起时把底部顶上来：系统栏内边距 BaseActivity 已经加过了，
      * 这里只补"IME 比系统栏多出来"的那部分，补在最后一行上（整列会被顶上去）。
      */
+    override fun onStart() {
+        super.onStart()
+        // 兜一层：不管从哪条路径进的房间页，都保证后台保活的服务在跑（幂等）
+        SessionService.start(this)
+    }
+
     override fun onWindowInsetsChanged(insets: WindowInsetsCompat) {
         val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())

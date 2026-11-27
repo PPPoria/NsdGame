@@ -136,11 +136,18 @@ class AzulChannel internal constructor(
             }
 
             // 拿完最后一块砖：这一轮就结束了，**不用谁再点一下**
-            val settled = engine.nowCanFinishRound
-            if (settled) runCatching { engine.finishRound() }
+            if (engine.nowCanFinishRound) {
+                val failure = runCatching { engine.finishRound() }.exceptionOrNull()
+                if (failure != null) {
+                    reportFailure("结算出错", failure)
+                    return
+                }
+                publish()
+                // 结算画面让人看一眼，过一会儿自动开下一轮（或者进终局结算）
+                scheduleNextRound()
+                return
+            }
             publish()
-            // 结算画面让人看一眼，过一会儿自动开下一轮（或者进终局结算）
-            if (settled) scheduleNextRound()
         }
     }
 
@@ -222,10 +229,21 @@ class AzulChannel internal constructor(
             delay(roundSettleMs)
             synchronized(lock) {
                 val engine = engine ?: return@synchronized
-                runCatching { engine.nextRoundOrFinishGame() }
+                val failure = runCatching { engine.nextRoundOrFinishGame() }.exceptionOrNull()
+                if (failure != null) {
+                    reportFailure("开下一轮出错", failure)
+                    return@synchronized
+                }
                 publish()
             }
         }
+    }
+
+    /** 引擎内部出错：本机留下原因，并且广播给所有人——这种问题不该只坑到一个人的屏幕上。 */
+    private fun reportFailure(prefix: String, failure: Throwable) {
+        val note = "$prefix：${failure.message ?: failure::class.simpleName}"
+        _state.update { it.copy(note = note) }
+        out?.broadcast(AzulProtocol.rejected(note))
     }
 
     private fun publish() {

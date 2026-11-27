@@ -19,6 +19,7 @@ import com.poria.game.azul.AzulPlate
 import com.poria.game.azul.Tile
 import com.ppporia.nsdgames.R
 import com.ppporia.nsdgames.databinding.ActivityAzulGameBinding
+import com.ppporia.nsdgames.service.SessionService
 import com.ppporia.nsdgames.viewmodel.azul.AzulAction
 import com.ppporia.nsdgames.viewmodel.azul.AzulGameUiState
 import com.ppporia.nsdgames.viewmodel.azul.AzulGameVM
@@ -90,6 +91,12 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
     private var maxPlates = AzulPlate.plateCntForPlayerCnt.last()
 
     override fun onCreateBinding() = ActivityAzulGameBinding.inflate(layoutInflater)
+
+    override fun onStart() {
+        super.onStart()
+        // 对局中更得保活（对面在等你走棋，掉线就散了）；幂等，重复调没事
+        SessionService.start(this)
+    }
 
     override fun initView() {
         buildPaints()

@@ -1,10 +1,14 @@
 package com.ppporia.nsdgames.ui.rooms
 
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
@@ -18,6 +22,7 @@ import com.ppporia.nsdgames.App
 import com.ppporia.nsdgames.R
 import com.ppporia.nsdgames.databinding.ActivityRoomsBinding
 import com.ppporia.nsdgames.profile.ProfileStore
+import com.ppporia.nsdgames.service.SessionService
 import com.ppporia.nsdgames.ui.Avatars
 import com.ppporia.nsdgames.ui.room.RoomActivity
 import com.ppporia.nsdgames.viewmodel.rooms.RoomsVM
@@ -68,6 +73,18 @@ class RoomsActivity : BaseActivity<ActivityRoomsBinding>() {
     /** 上次画过的头像：AvatarBytes 是按内容比较的，同一张图不会重复解码。 */
     private var shownAvatar: Avatars.AvatarBytes? = null
 
+    /**
+     * 通知权限（API 33+）：不给也能跑前台服务，但**那条常驻通知不会显示**——
+     * 看不到通知就会以为服务没生效，所以进房间前问一次。拒绝也照常继续。
+     */
+    private val askNotifications = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(this, R.string.session_service_denied, Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreateBinding(): ActivityRoomsBinding =
         ActivityRoomsBinding.inflate(layoutInflater)
 
@@ -113,6 +130,8 @@ class RoomsActivity : BaseActivity<ActivityRoomsBinding>() {
         // 硬约束：**首页可见 = 没有连接**。进房间前是干净的，回到首页（不管是主动退出、
         // 被踢、还是房间解散）也一定是干净的——异常退出的残留同样会被这里收掉。
         lifecycleScope.launch { App.session.leave() }
+        // 连接没了就不需要再稳住进程
+        SessionService.stop(this)
     }
 
     override fun onDestroy() {
@@ -175,7 +194,19 @@ class RoomsActivity : BaseActivity<ActivityRoomsBinding>() {
 
     /** 连接建好了（房间页会自己从 `App.session` 拿）：这里只负责跳过去。 */
     private fun openRoom() {
+        // 从这一刻起后台也要活着（否则进程一被冻，心跳停了对面就判我们掉线）
+        askNotificationPermission()
+        SessionService.start(this)
         startActivity(Intent(this, RoomActivity::class.java))
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     private fun nickname(): String =
