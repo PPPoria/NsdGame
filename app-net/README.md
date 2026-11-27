@@ -184,9 +184,9 @@ val error = session.join(foundHost, "小红", avatarBytes)
 
 | 类 | 干什么 | 测得了吗 |
 |---|---|---|
-| `azul/AzulProtocol` | `azul` 频道的负载：命令（`sync` / `plate` / `redundant`）、事件（`snap` / `rejected`）。局面就是 `:game-core` 的 `AzulSnapshot`（它自己 `@Serializable`），不抄 DTO | ✅ JVM 单测 |
+| `azul/AzulProtocol` | `azul` 频道的负载：命令（`sync` / `plate` / `redundant` / `drop-plate` / `drop-redundant`）、事件（`snap` / `rejected`）。局面就是 `:game-core` 的 `AzulSnapshot`（它自己 `@Serializable`），不抄 DTO | ✅ JVM 单测 |
 | `azul/AzulChannel` | **一个 `TcpHandler` 两半**：服务器半边持有 `AzulEngine`（开局、走一步、推整份局面、引擎异常变拒绝）；客户端半边把局面收进 `AzulGameState` | ✅ 真 socket |
-| `azul/AzulCommands` | 对局动作（`Session.takeFromPlate / takeFromRedundant`）——**没有"下一轮"命令**，那是服务器引擎的节奏 | — |
+| `azul/AzulCommands` | 对局动作（`Session.takeFromPlate / takeFromRedundant / discardFromPlate / discardFromRedundant`）——**没有"下一轮"命令**，那是服务器引擎的节奏 | — |
 
 三条和 `lobby` 不一样的地方：
 
@@ -195,6 +195,11 @@ val error = session.join(foundHost, "小红", avatarBytes)
 2. **局面整份广播**：花砖的所有人地板/墙/分数都是公开的，不需要 `broadcastEach`。
 3. **客户端只信服务器广播的局面**（落款 `from == null`）：带落款的是经中转来的，谁发的都不认——
    否则别人可以伪造一份棋盘推给你。`rejected` 不带权威，谁发都收。
+
+**"直接丢进惩罚区"（`drop-plate` / `drop-redundant`）**：拿砖的另一种落点——盘子照样被端走、
+这一色之外的砖照样进中央区、回合照样推进，只是这几块砖不进地板行、直接进惩罚区。
+所以它和拿砖走同一条服务器流水线：一样会被"还没轮到你"挡下，也**一样可能顺手让这一轮结束**
+（服务器对"这步之后该不该结算"是一视同仁的）。要不要在 UI 上拦、什么时候允许丢，是界面的事。
 
 对局频道**跟着连接活**（房主的引擎挂在上面），不在页面里注册/注销：
 

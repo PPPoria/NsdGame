@@ -96,4 +96,9 @@
     <string name="azul_settling">这一轮正在结算，等一下</string>
     <!-- 还没选砖就先点行 -->
     <string name="azul_pick_first">先点一块砖，再点这一行</string>
+    <!-- 惩罚区上的"直接丢弃"蒙版；带数量 -->
+    <string name="azul_discard">直接丢弃</string>
+    <string name="azul_discard_count">直接丢弃 %1$d 块</string>
+    <!-- 这一色一行都放不进，只能丢弃 -->
+    <string name="azul_discard_only">这一色放不进任何一行，只能直接丢弃</string>
 </resources>

@@ -9,6 +9,8 @@ import com.poria.game.azul.AzulWorkspace
 import com.poria.game.azul.Tile
 import com.poria.netnsd.azul.AzulChannel
 import com.poria.netnsd.azul.AzulGameState
+import com.poria.netnsd.azul.discardFromPlate
+import com.poria.netnsd.azul.discardFromRedundant
 import com.poria.netnsd.azul.ensureAzul
 import com.poria.netnsd.azul.takeFromPlate
 import com.poria.netnsd.azul.takeFromRedundant
@@ -143,6 +145,23 @@ class AzulGameVM : ViewModel() {
         }
     }
 
+    /**
+     * 另一种落点：**直接丢进惩罚区**（不经过地板行）。
+     *
+     * 用在"这一色一行都放不进"的时候——UI 会在这时把惩罚区变成"直接丢弃"的按钮。
+     * 和拿砖一样会推进回合，所以发出去之后同样是 [AzulAction.Submitted]。
+     */
+    fun discard() {
+        val picked = action.value as? AzulAction.Picked ?: return
+        if (!canPick()) return
+
+        action.value = AzulAction.Submitted
+        when (val source = picked.source) {
+            is AzulSource.Plate -> session.discardFromPlate(picked.tile, source.tiles)
+            AzulSource.Center -> session.discardFromRedundant(picked.tile)
+        }
+    }
+
     private fun togglePick(source: AzulSource, tile: Tile) {
         val next = AzulAction.Picked(source, tile)
         action.value = if (action.value == next) AzulAction.Idle else next
@@ -179,6 +198,18 @@ class AzulGameVM : ViewModel() {
         val effective = sanitize(rawAction, snapshot)
         val picking = effective is AzulAction.Picked && myTurn && phase == AzulPhase.RoundPlaying
 
+        val pickedTiles = if (picking && snapshot != null) {
+            val picked = effective as AzulAction.Picked
+            when (val source = picked.source) {
+                is AzulSource.Plate -> source.tiles.count { it == picked.tile }
+                AzulSource.Center -> snapshot.desktop.redundant.count { it == picked.tile }
+            }
+        } else 0
+
+        val targets = if (picking && snapshot != null) {
+            targetsOf(snapshot, myId, (effective as AzulAction.Picked).tile)
+        } else emptyList()
+
         return AzulGameUiState(
             online = online,
             myId = myId,
@@ -194,9 +225,10 @@ class AzulGameVM : ViewModel() {
             // UI 用它**先把布局占出来**（其他玩家几格、盘子几个），免得快照一到整页重排。
             seats = snapshot?.desktop?.players?.size?.takeIf { it >= 2 } ?: seatIndex.size,
             action = effective,
-            targets = if (picking && snapshot != null) {
-                targetsOf(snapshot, myId, (effective as AzulAction.Picked).tile)
-            } else emptyList(),
+            targets = targets,
+            pickedCount = pickedTiles,
+            // 选着砖就随时能丢（策略问题，不是退路）：有没有位置放不影响这个开关
+            canDiscard = picking,
             canPick = myTurn && phase == AzulPhase.RoundPlaying,
         )
     }
@@ -219,18 +251,16 @@ class AzulGameVM : ViewModel() {
      * 条件：这一行是空的或者同色、还没填满、而且墙面上这一行还没铺过这个颜色
      * （引擎的 `AzulWall.add` 会拒绝同一行出现重复颜色）。
      *
-     * 一行都不合规时的退路（否则玩家会"点不动"）：挑**已经装着别的颜色的行**——
-     * 引擎对这种行的行为是把进来的砖全丢进惩罚区（`AzulFloor.add` 里 `tile != oriTile` 那一支），
-     * 行本身不动、墙面也不会被写进重复颜色，是唯一"安全丢弃"的方式。
-     * 连这种行都没有（五行全空/全同色但墙面都堵死）时才退到全部五行——那种角落情况下
-     * 更该由引擎补一条"直接丢地板"的命令，UI 只能先让人能动。
+     * 一行都不合规就返回空表——这时 UI 会把惩罚区变成"直接丢弃"
+     * （引擎的 `DiscardFromPlate` / `DiscardFromRedundant`），不再像以前那样
+     * 硬塞进一个"装着别的颜色的行"里。
      */
     private fun targetsOf(snapshot: AzulSnapshot, playerId: String, tile: Tile): List<Int> {
         val workspace: AzulWorkspace = snapshot.desktop.workspaces[playerId] ?: return emptyList()
         val rows = workspace.floor.rows
         val grid = workspace.wall.grid
 
-        val legal = (0..4).filter { row ->
+        return (0..4).filter { row ->
             val line = rows.getOrNull(row)
             val length = row + 1
             val quantity = line?.second ?: 0
@@ -242,13 +272,6 @@ class AzulGameVM : ViewModel() {
             val wallFree = col >= 0 && grid.getOrNull(row)?.getOrNull(col) == null
             sameColor && hasRoom && wallFree
         }
-        if (legal.isNotEmpty()) return legal
-
-        val dumpable = (0..4).filter { row ->
-            val line = rows.getOrNull(row)
-            line?.first != null && line.first != tile
-        }
-        return dumpable.ifEmpty { (0..4).toList() }
     }
 
     private fun playerOf(
@@ -302,6 +325,16 @@ data class AzulGameUiState(
     val action: AzulAction = AzulAction.Idle,
     /** [action] 是 Picked 时，这一色能放进哪几行（**提示**，真校验在服务器）。 */
     val targets: List<Int> = emptyList(),
+    /** [action] 是 Picked 时，这一色这次会拿到几块（"直接丢弃 N 块"用）。 */
+    val pickedCount: Int = 0,
+    /**
+     * 选着砖 = 惩罚区随时可以当落点（**不管有没有位置放**）。
+     *
+     * 丢弃是策略而不是退路：宁可这几块不要了，也不去污染一行、把位置留给下一轮的砖。
+     * UI 只负责把惩罚区显示成"直接丢弃 N 块"，什么时候用由玩家决定；
+     * 真正的合法性（是不是该你动、盘里还有没有这一色）在 VM 和服务器两头都把着。
+     */
+    val canDiscard: Boolean = false,
     /** 现在能不能点砖（该我动 + 这一轮正在打）。 */
     val canPick: Boolean = false,
 ) {

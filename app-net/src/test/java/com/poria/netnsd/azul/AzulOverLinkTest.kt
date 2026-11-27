@@ -223,6 +223,45 @@ class AzulOverLinkTest {
     }
 
     @Test(timeout = 40_000)
+    fun `直接把砖丢进惩罚区：两边都看到，回合交给下一个人`() {
+        val host = startHost()
+        val (first, firstChannel) = joinGuest(host.port)
+
+        try {
+            await(message = "报到没完成") { host.link.state.value.players.size == 2 }
+            val order = listOf(host.link.playerId, first.playerId)
+            val server = AzulChannel(seatOrder = order)
+            host.link.register(server)
+            first.register(firstChannel)
+
+            await(message = "没拿到局面") { firstChannel.state.value.snapshot != null }
+            val before = server.state.value.snapshot!!
+            val plate = before.desktop.plates.first()
+            val tile = plate.tiles.first()
+            val count = plate.tiles.count { it == tile }
+
+            // 该座位 1 动：他这一手不要了，直接丢进惩罚区（没有 row）
+            send(host.link, AzulProtocol.Command.DiscardFromPlate(tile = tile, plate = plate.tiles))
+
+            await(message = "客户端没收到新局面") {
+                firstChannel.state.value.snapshot?.actPlayer == order[1]
+            }
+            val after = server.state.value.snapshot!!
+            assertEquals("回合交给下一个人", order[1], after.actPlayer)
+            assertEquals("盘子少了一个", before.desktop.plates.size - 1, after.desktop.plates.size)
+            val was = before.desktop.workspaces.getValue(order[0])
+            val now = after.desktop.workspaces.getValue(order[0])
+            assertEquals("这一色的砖全进了惩罚区", count, now.punishment.tiles.count { it == tile })
+            assertEquals("地板行没被动过", was.floor, now.floor)
+            assertNull("这是个合法动作，不该有拒绝原因", server.state.value.note)
+            assertEquals("两边收敛", after, firstChannel.state.value.snapshot)
+        } finally {
+            first.close()
+            host.link.close()
+        }
+    }
+
+    @Test(timeout = 40_000)
     fun `拿砖时 row 越界这类非法操作会被引擎挡下并回一句原因`() {
         val host = startHost()
         val (first, firstChannel) = joinGuest(host.port)

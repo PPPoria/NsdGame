@@ -28,6 +28,11 @@ class AzulProtocolTest {
                 plate = listOf(Tile.Blue, Tile.Blue, Tile.Red, Tile.Yellow),
             ),
             AzulProtocol.Command.TakeFromRedundant(row = 0, tile = Tile.FirstAct),
+            AzulProtocol.Command.DiscardFromPlate(
+                tile = Tile.Red,
+                plate = listOf(Tile.Red, Tile.Red, Tile.Blue),
+            ),
+            AzulProtocol.Command.DiscardFromRedundant(tile = Tile.Black),
         )
         commands.forEach { command ->
             assertEquals(command, AzulProtocol.decodeCommand(AzulProtocol.encode(command)))

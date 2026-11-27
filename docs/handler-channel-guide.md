@@ -373,6 +373,9 @@ fun Session.place(row: Int, factory: Int, color: Int) = sendAzul(AzulProtocol.Co
 
 fun Session.takeFromRedundant(row: Int, tile: Tile) = sendAzul(AzulProtocol.Command.TakeFromRedundant(row, tile))
 
+// 同一套动作的另一种落点：这块砖不进地板行，直接进惩罚区（规则在 :game-core，客户端别自己判）
+fun Session.discardFromPlate(tile: Tile, plate: List<Tile>) = sendAzul(AzulProtocol.Command.DiscardFromPlate(tile, plate))
+
 private fun Session.sendAzul(command: AzulProtocol.Command) {
     val link = connection?.link ?: return
     link.send(AzulProtocol.NS, AzulProtocol.encode(command))

@@ -118,6 +118,33 @@ class AzulEngine {
         )
     }
 
+    /** 从工厂盘把 [tile] 这一色的砖直接丢进惩罚区（不经过地板行）。 */
+    fun discardTilesFromPlate(
+        tile: Tile, plateTiles: List<Tile>,
+        player: String
+    ) = _state.update { old ->
+        check(old.phase == AzulPhase.RoundPlaying) { "必须在 RoundPlaying 执行" }
+        check(!canFinishRound(old)) { "desktop 上没有可以拿的 tile" }
+        val desktop = old.desktop.discardTilesFromPlate(tile, plateTiles, player)
+        old.copy(
+            seq = old.seq + 1,
+            actPlayer = nextPlayer(old.actPlayer),
+            desktop = desktop
+        )
+    }
+
+    /** 从中央区把 [tile] 这一色的砖直接丢进惩罚区（先手砖照样跟着走）。 */
+    fun discardTilesFromRedundant(tile: Tile, player: String) = _state.update { old ->
+        check(old.phase == AzulPhase.RoundPlaying) { "必须在 RoundPlaying 执行" }
+        check(!canFinishRound(old)) { "desktop 上没有可以拿的 tile" }
+        val desktop = old.desktop.discardTilesFromRedundant(tile, player)
+        old.copy(
+            seq = old.seq + 1,
+            actPlayer = nextPlayer(old.actPlayer),
+            desktop = desktop
+        )
+    }
+
     fun finishRound() = _state.update { old ->
         check(old.phase == AzulPhase.RoundPlaying) { "必须在 RoundPlaying 执行" }
         check(canFinishRound(old)) { "还有可以拿的 tile" }

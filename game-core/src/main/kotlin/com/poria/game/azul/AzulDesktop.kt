@@ -63,11 +63,57 @@ data class AzulDesktop internal constructor(
         )
     }
 
+    /**
+     * 从工厂盘把 [tile] 这一色的砖**直接丢进惩罚区**（不经过地板行）。
+     *
+     * 和 `selectTilesFromPlateToRow` 只差一个落点：盘子照样被端走、这一色之外的砖照样进中央区，
+     * 好让"一轮的砖一定会被分完"这条不变量保持不变。
+     */
+    internal fun discardTilesFromPlate(
+        tile: Tile, plateTiles: List<Tile>,
+        player: String
+    ): AzulDesktop {
+        val workspace = workspaces[player]
+        check(workspace != null) { "没有这个玩家" }
+
+        val sortedPlateTiles = plateTiles.sorted()
+        val selectedPlate = plates.find { it.tiles.sorted() == sortedPlateTiles }
+        check(selectedPlate != null) { "没有这个盘子" }
+        check(selectedPlate.tiles.contains(tile)) { "盘子里没有匹配的 tile" }
+
+        val quantity = selectedPlate.tiles.count { it == tile }
+        return copy(
+            plates = plates.filter { it !== selectedPlate },
+            redundant = redundant + selectedPlate.tiles.filter { it != tile },
+            workspaces = workspaces + (player to workspace.discard(tile, quantity, false))
+        )
+    }
+
+    /**
+     * 从中央区把 [tile] 这一色的砖**直接丢进惩罚区**。
+     *
+     * 先手砖的老规矩不变：本轮第一个动中央区的人把它一起带走（丢也是动）。
+     */
+    internal fun discardTilesFromRedundant(tile: Tile, player: String): AzulDesktop {
+        val workspace = workspaces[player]
+        check(workspace != null) { "没有这个玩家" }
+        check(tile != Tile.FirstAct) { "起始玩家标记不能当砖丢" }
+        check(redundant.contains(tile)) { "中央区没有这种砖" }
+
+        val quantity = redundant.count { it == tile }
+        return copy(
+            redundant = redundant.filter { it != tile },
+            workspaces = workspaces + (player to workspace.discard(
+                tile, quantity,
+                nextRoundFirstActPlayer == null
+            ))
+        )
+    }
+
     internal val nextRoundFirstActPlayer: String?
         get() = workspaces.entries.find { entry ->
             entry.value.punishment.tiles.contains(Tile.FirstAct)
         }?.key
-
     internal fun finishRound(): Pair<AzulDesktop, List<Tile>> {
         val rt = ArrayList<Tile>()
         rt.addAll(plates.flatMap { it.tiles })
@@ -125,6 +171,23 @@ data class AzulWorkspace internal constructor(
             floor = newFloor,
             punishment = AzulPunishment(
                 punishmentTiles + punishment.tiles +
+                        if (isFirstAct) listOf(Tile.FirstAct)
+                        else emptyList()
+            )
+        )
+    }
+
+    /**
+     * 把 [quantity] 块 [tile] **直接丢进惩罚区**：不碰地板行，也就没有溢出/花色对不对的问题。
+     *
+     * 这是给"我这一手就是不要"用的（控牌手段）。惩罚按块数算，丢多少扣多少。
+     */
+    internal fun discard(tile: Tile, quantity: Int, isFirstAct: Boolean): AzulWorkspace {
+        check(quantity > 0) { "quantity 必须为正数" }
+        check(tile != Tile.FirstAct) { "起始玩家标记不能当砖丢" }
+        return copy(
+            punishment = AzulPunishment(
+                List(quantity) { tile } + punishment.tiles +
                         if (isFirstAct) listOf(Tile.FirstAct)
                         else emptyList()
             )
@@ -202,7 +265,8 @@ data class AzulPunishment internal constructor(
 
     internal fun finishRound(): Triple<AzulPunishment, Int, List<Tile>> {
         var p = 0
-        for (i in tiles.indices) p += punishment[i]
+        // 惩罚表只有 14 档：一轮里被丢掉/溢出的砖可能超过它，多出来的不再扣分（但照样回收）
+        for (i in 0 until minOf(tiles.size, punishment.size)) p += punishment[i]
         return Triple(AzulPunishment(), p, tiles)
     }
 }

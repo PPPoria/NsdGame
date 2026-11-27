@@ -50,9 +50,9 @@ app-net/                  局域网层：发现（NSD）+ 链路（路由）+ �
     lobby/LobbyState.kt   UI 要渲染的东西：本机连接状态 + 服务器快照（`LobbySnapshot`：id + 座位）
     profile/ProfileFrames.kt  `profile` 频道的负载 + `Profile`（昵称 / 签名 / 头像 id）
     profile/ProfileChannel.kt ★ `profile` 频道：资料推（put→广播）+ 拉（want→本人回答），服务器只中转
-    azul/AzulProtocol.kt   `azul` 频道负载：命令（sync/plate/redundant）+ 事件（snap/rejected）
+    azul/AzulProtocol.kt   `azul` 频道负载：命令（sync/plate/redundant/drop-*）+ 事件（snap/rejected）
     azul/AzulChannel.kt    ★ `azul` 频道：服务器半边（引擎走一步→推局面）+ 客户端半边（局面→AzulGameState）
-    azul/AzulCommands.kt   对局动作（`Session.takeFromPlate/…`）
+    azul/AzulCommands.kt   对局动作（`Session.takeFromPlate/…`、`Session.discardFromPlate/…`）
   Session.kt              ★ 进程级连接持有者：唯一那条 `TcpLink` + blob/profile/lobby 频道 + 对局频道（`ensureAzul`）+ NSD 广播
   src/test/java/com/poria/netnsd/   帧路由/中转/心跳 + 图片/大厅/资料/对局频道（真 socket，JVM 直接跑）
   （详见 app-net/README.md）

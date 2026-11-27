@@ -122,9 +122,15 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
         }
         // 第二步：点预备区某一行（点空了 / 点不合法的行，VM 会自己忽略）
         binding.azulMe.workspace.onFloorRowClick = { row ->
-            if (lastUi?.action is AzulAction.Picked) vm.take(row)
-            else toast(getString(R.string.azul_pick_first))
+            val ui = lastUi
+            when {
+                ui?.action is AzulAction.Picked && ui.targets.isNotEmpty() -> vm.take(row)
+                ui?.action is AzulAction.Picked -> toast(getString(R.string.azul_discard_only))
+                else -> toast(getString(R.string.azul_pick_first))
+            }
         }
+        // 另一种落点：惩罚区（只在"这一色一行都放不进"时亮起来）
+        binding.azulMe.workspace.onDiscardClick = { vm.discard() }
     }
 
     /** 上一次算出来的版面；值没变就不动，避免布局来回抖。 */
@@ -384,7 +390,10 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
      * 状态变化会自己走到这里，不需要 Activity 里另留一份变量。
      */
     private fun applyAction(ui: AzulGameUiState) {
-        binding.azulMe.workspace.setRowTargets(ui.targets)
+        val picking = ui.action is AzulAction.Picked
+        // 选着砖时：放不进的行压暗；同时惩罚区变成"直接丢弃"的落点（随时可以丢，是策略）
+        binding.azulMe.workspace.setRowTargets(ui.targets, dimOthers = picking)
+        binding.azulMe.workspace.setDiscardTarget(ui.canDiscard, ui.pickedCount)
 
         val picked = ui.action as? AzulAction.Picked
         val paint = picked?.let { paintOf(it.tile) }

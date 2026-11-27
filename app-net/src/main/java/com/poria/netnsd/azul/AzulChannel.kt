@@ -210,6 +210,17 @@ class AzulChannel internal constructor(
                     engine.selectTilesFromRedundantToRow(command.tile, playerId, command.row)
                 }
 
+                // 直接丢进惩罚区：和拿砖一样会推进回合，也可能顺手让这一轮结束
+                is AzulProtocol.Command.DiscardFromPlate -> {
+                    if (snapshot.actPlayer != playerId) return "还没轮到你"
+                    engine.discardTilesFromPlate(command.tile, command.plate, playerId)
+                }
+
+                is AzulProtocol.Command.DiscardFromRedundant -> {
+                    if (snapshot.actPlayer != playerId) return "还没轮到你"
+                    engine.discardTilesFromRedundant(command.tile, playerId)
+                }
+
                 AzulProtocol.Command.Sync -> return null // 上面已经处理过
             }
         }.exceptionOrNull()

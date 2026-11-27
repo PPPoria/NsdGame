@@ -16,6 +16,8 @@
 
     <!-- 强调色：轮次点、可选行的描边。刻意选一个和五种砖都不撞的青绿 -->
     <color name="azul_accent">#1F7A72</color>
+    <!-- 强调色的淡彩（"直接丢弃"蒙版底），就是上面那个色 + 20% alpha -->
+    <color name="azul_accent_soft">#331F7A72</color>
 
     <!-- 空格子：勾缝色压低透明度，浅底上只是"这里有个凹槽" -->
     <color name="azul_slot">#337D6F5E</color>

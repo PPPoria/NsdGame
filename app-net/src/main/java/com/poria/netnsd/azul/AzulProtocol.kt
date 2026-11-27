@@ -16,6 +16,7 @@ import kotlinx.serialization.json.encodeToJsonElement
  *
  * ```
  * 客户端 → 服务器   {"type":"plate","row":2,"tile":"Blue","plate":["Blue","Blue","Red"]}
+ *                 {"type":"drop-plate","tile":"Blue","plate":["Blue","Blue","Red"]}  ← 直接丢进惩罚区
  *                 {"type":"sync"}                       ← 晚进页面的人先要一份当前局面
  * 服务器 → 所有人   {"type":"snap","version":1,"game":{…}}  ← 整份局面（含发起者）
  * 服务器 → 某个人   {"type":"rejected","reason":"还没轮到你"}
@@ -24,6 +25,9 @@ import kotlinx.serialization.json.encodeToJsonElement
  * **没有"这一轮结束 / 开下一轮"的命令**：那是服务器的节奏——
  * 每次 take 之后服务器自己看 `AzulEngine.nowCanFinishRound`，命中就 `finishRound()`，
  * 停一会儿再 `nextRoundOrFinishGame()`。客户端只管拿砖和看局面。
+ *
+ * "丢砖"（`drop-*`）也走同一条流水线：一样会推进回合、一样会让这一轮的砖变少，
+ * 所以它也可能顺手触发结算——服务器对"这步之后该不该结算"是一视同仁的。
  *
  * 局面是 `:game-core` 的 [AzulSnapshot]——**它自己就是 `@Serializable`**，所以这里不用再抄一份 DTO；
  * 编码仍用 `LinkCodec.json`（全局唯一的 Json 实例，配置对齐）。
@@ -69,6 +73,20 @@ object AzulProtocol {
         @Serializable
         @SerialName("redundant")
         data class TakeFromRedundant(val row: Int, val tile: Tile) : Command
+
+        /**
+         * 从工厂盘拿砖，但**直接丢进惩罚区**（不占地板行）。
+         *
+         * [plate] 同样得是那个盘子上的全部砖（引擎靠内容认盘子）。
+         */
+        @Serializable
+        @SerialName("drop-plate")
+        data class DiscardFromPlate(val tile: Tile, val plate: List<Tile>) : Command
+
+        /** 从中央区拿砖，**直接丢进惩罚区**（不占地板行）。 */
+        @Serializable
+        @SerialName("drop-redundant")
+        data class DiscardFromRedundant(val tile: Tile) : Command
     }
 
     // ── 事件（服务器 → 客户端）──────────────────────────────────────────────

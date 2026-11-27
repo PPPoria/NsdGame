@@ -4,10 +4,10 @@ import android.content.Context
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.LayoutInflater
-import android.view.Gravity
+import android.view.View
 import android.widget.LinearLayout
+import androidx.core.view.isVisible
 import com.google.android.material.color.MaterialColors
-import com.poria.base.R as BaseR
 import com.poria.base.ext.dp2px
 import com.ppporia.nsdgames.R
 import com.ppporia.nsdgames.databinding.AzulWorkspaceBinding
@@ -78,7 +78,6 @@ class AzulWorkspaceLayout @JvmOverloads constructor(
         set(value) {
             if (field != value) {
                 field = value
-                applyCompact()
                 paintPunishment()
             }
         }
@@ -97,14 +96,22 @@ class AzulWorkspaceLayout @JvmOverloads constructor(
             punishmentCells.add(cell)
             binding.azulWorkspacePunishSlots.addView(cell.view)
         }
-        applyCompact()
     }
 
     // ── 尺寸 ────────────────────────────────────────────────────────────────
 
     /** 棋盘（两排 5×5 + 惩罚区）在给定砖高下要占多高。对局页排整页时用它。 */
     fun boardHeightForTile(tile: Int): Int =
-        (tile * AzulGridLayout.SPAN + gap * (AzulGridLayout.SPAN + 1)) + punishmentMargin + tile
+        (tile * AzulGridLayout.SPAN + gap * (AzulGridLayout.SPAN + 1)) +
+                punishmentMargin + penaltyLabelSize(tile)
+
+    /**
+     * 惩罚区右边那个扣分合计的方块边长：**一个砖高**，但不小于 [MIN_PENALTY_LABEL_DP]。
+     *
+     * 下限是给"其他玩家"那几块迷你盘留的：他们一格只有 7~9dp，硬套一个砖高的话
+     * "−3" 会缩到看不清；给个 16dp 的方块反而读得出来。
+     */
+    private fun penaltyLabelSize(tile: Int): Int = maxOf(tile, minPenaltyLabelSize)
 
     /** 给定"棋盘那一行"的可用宽度时，中间那列三角形多宽。 */
     fun arrowWidthFor(totalWidth: Int): Int = nominalArrowWidth(totalWidth)
@@ -116,7 +123,36 @@ class AzulWorkspaceLayout @JvmOverloads constructor(
     )
 
     private val punishmentMargin: Int
-        get() = (binding.azulWorkspacePunishment.layoutParams as? LayoutParams)?.topMargin ?: 0
+        get() = (binding.azulWorkspacePunishmentArea.layoutParams as? LayoutParams)?.topMargin ?: 0
+
+    private val minPenaltyLabelSize: Int get() = context.dp2px(MIN_PENALTY_LABEL_DP)
+
+    /** 惩罚区那一层"直接丢弃"的蒙版（默认不显示）。 */
+    var onDiscardClick: (() -> Unit)? = null
+        set(value) {
+            field = value
+            binding.azulWorkspaceDiscard.setOnClickListener(
+                value?.let { callback -> View.OnClickListener { callback.invoke() } }
+            )
+        }
+
+    /**
+     * 惩罚区变成"直接丢弃"的落点。
+     *
+     * 选中一坨砖就打开它（**有没有位置放都开着**）：整条惩罚区盖一层淡彩蒙版 + 文字，
+     * 点一下就调 [onDiscardClick]（引擎的 `DiscardFromPlate` / `DiscardFromRedundant`）。
+     * 摊薄成 20% 的底色，底下那排格子和"合计扣多少"仍然读得出来——玩家可以边看代价边决定。
+     *
+     * @param count 这次会丢进去几块（写进文字里，让人知道代价）
+     */
+    fun setDiscardTarget(on: Boolean, count: Int) {
+        val overlay = binding.azulWorkspaceDiscard
+        overlay.isVisible = on
+        if (on) {
+            binding.azulWorkspaceDiscardText.text =
+                context.getString(R.string.azul_discard_count, count)
+        }
+    }
 
     private fun nominalArrowWidth(totalWidth: Int): Int =
         (totalWidth * ARROW_RATIO).toInt()
@@ -160,16 +196,18 @@ class AzulWorkspaceLayout @JvmOverloads constructor(
         }
 
     /**
-     * 标出"能放的行"：能放的高亮，其余的压暗（**不隐藏**——找不到行比点错更糟）。
-     * 传空表 = 全部清掉。
+     * 标出"能放的行"：能放的高亮，其余压暗（**不隐藏**——找不到行比点错更糟）。
+     *
+     * @param dimOthers 选着砖的时候传 true。一行都放不进时（[rows] 空）整块盘全压暗，
+     *                  而惩罚区那边正好亮着"直接丢弃"的蒙版，玩家一眼就知道这次只能丢
      */
-    fun setRowTargets(rows: List<Int>) {
+    fun setRowTargets(rows: List<Int>, dimOthers: Boolean = rows.isNotEmpty()) {
         val highlighted = ArrayList<Pair<Int, Int>>()
         for (row in 0..4) {
             val cells = (0 until row + 1).map { i -> (4 - row + i) to row }
             val isTarget = rows.contains(row)
             if (isTarget) highlighted.addAll(cells)
-            binding.azulWorkspaceFloor.setDimmed(cells, rows.isNotEmpty() && !isTarget)
+            binding.azulWorkspaceFloor.setDimmed(cells, dimOthers && !isTarget)
         }
         binding.azulWorkspaceFloor.setHighlightOnly(highlighted)
     }
@@ -223,6 +261,17 @@ class AzulWorkspaceLayout @JvmOverloads constructor(
             cell.view.layoutParams = LayoutParams(tile, tile).apply { marginEnd = gap }
             cell.cornerRadius = corner
         }
+
+        // 右边那个扣分合计：一个砖高的方块，文字居中；字随方块大小缩放（夹在 9~20dp）
+        val label = penaltyLabelSize(tile)
+        binding.azulWorkspacePenalty.layoutParams = LayoutParams(label, label)
+        binding.azulWorkspacePenalty.setTextSize(
+            TypedValue.COMPLEX_UNIT_PX,
+            (label * LABEL_TEXT_RATIO).coerceIn(
+                context.dp2px(9).toFloat(),
+                context.dp2px(20).toFloat(),
+            ),
+        )
     }
 
     // ── 画 ──────────────────────────────────────────────────────────────────
@@ -290,19 +339,17 @@ class AzulWorkspaceLayout @JvmOverloads constructor(
         )
     }
 
-    private fun applyCompact() {
-        binding.azulWorkspacePenalty.setTextSize(
-            TypedValue.COMPLEX_UNIT_PX,
-            resources.getDimension(if (compact) BaseR.dimen.text_caption else BaseR.dimen.text_label)
-        )
-        binding.azulWorkspacePenalty.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-    }
-
     companion object {
         /** 惩罚区一共 14 格：引擎 `AzulPunishment.punishment` 那张表就是 14 个。 */
         const val MAX_PUNISHMENT = 14
 
         private const val GAP_DP = 2
+
+        /** 惩罚区右边那个合计方块的下限（迷你盘上一格只有 7~9dp，不给下限就看不清）。 */
+        private const val MIN_PENALTY_LABEL_DP = 16
+
+        /** 合计方块里文字占方块的多少。 */
+        private const val LABEL_TEXT_RATIO = 0.48f
 
         /** 中间那列三角形占整宽的比例，再夹在 [ARROW_MIN_DP] ~ [ARROW_MAX_DP] 之间。 */
         private const val ARROW_RATIO = 0.03f
