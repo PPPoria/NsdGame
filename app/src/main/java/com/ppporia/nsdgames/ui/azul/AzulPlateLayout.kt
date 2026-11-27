@@ -61,15 +61,15 @@ class AzulPlateLayout @JvmOverloads constructor(
                 cell.bitmap = paint.bitmap
                 cell.text = paint.label
             }
-            cell.isHighlight = false
+            cell.isShimmer = false
         }
         requestLayout()
     }
 
-    /** 高亮被选中的那一块（颜色对得上的才亮）。 */
+    /** 给被选中的那一块加流光（颜色对得上的才亮）。 */
     fun setSelectedTile(paint: AzulTilePaint?) {
         cells.forEachIndexed { index, cell ->
-            cell.isHighlight = paint != null && bound.getOrNull(index) == paint
+            cell.isShimmer = paint != null && bound.getOrNull(index) == paint
         }
     }
 
@@ -117,9 +117,20 @@ class AzulPlateLayout @JvmOverloads constructor(
         private const val COLUMNS = 2
 
         /** 2×2 方块占盘径的比例（内接正方形 = 0.707，留一点余量）。 */
-        private const val BLOCK_RATIO = 0.72f
+        const val BLOCK_RATIO = 0.72f
 
         /** 砖缝，按盘径比例走，盘子缩小时不会崩。 */
-        private const val GAP_RATIO = 0.04f
+        const val GAP_RATIO = 0.04f
+
+        /**
+         * 给定想要的砖高，盘径应该是多少。
+         *
+         * 和 [onMeasure] 里 `tileSize = (block - gap) / 2` 正好互逆，
+         * 所以对局页可以"先定砖高，再问盘子该多大"，两边永远对得上。
+         */
+        fun diameterForTile(tile: Int): Int {
+            val perTile = (BLOCK_RATIO - GAP_RATIO) / COLUMNS
+            return kotlin.math.ceil(tile / perTile).toInt().coerceAtLeast(1)
+        }
     }
 }

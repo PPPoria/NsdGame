@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.LayoutInflater
+import android.view.Gravity
 import android.widget.LinearLayout
 import com.google.android.material.color.MaterialColors
 import com.poria.base.R as BaseR
@@ -16,23 +17,20 @@ import com.ppporia.nsdgames.databinding.AzulWorkspaceBinding
  *
  * ```
  * ┌──────────┬──────────┐
- * │ 预备区   │  墙面    │  ← 两个 AzulGridLayout 各占一半宽
+ * │ 预备区 ▶ │  墙面    │  ← 两个 AzulGridLayout + 中间一列方向三角形
  * ├──────────┴──────────┤
  * │ ◀ ▪▪▪▪▪▪▪▪▪▪… −5   │  ← 惩罚区 14 格横向滚动 + 右边"这一区一共扣多少"
  * └─────────────────────┘
  * ```
  *
- * 结构就是 [R.layout.azul_workspace]，这个类只做三件事：
- * 1. 把 [AzulTilePaint] 涂到格子上（**不认识 Tile，也不认识任何具体颜色**：那是 Activity 的表）；
- * 2. 按宽度把惩罚区的砖调到和预备区一样大（[applyPunishmentTile]）；
- * 3. 惩罚区右边写一个非正数，表示这一区当前会扣多少分。
+ * 尺寸有**两种来源**，优先级从高到低：
+ * 1. [tileSize] 被指定（对局页会把"盘子 / 中央区 / 我的棋盘"钉成同一个砖高）；
+ * 2. 没指定就按自己的宽度算：两块网格各占一半，多出来的 0/1px 塞给中间那列三角形。
+ *    如果这时父容器给了高度上限（比如"其他玩家"那一排只剩一条缝），**反过来把砖压小**，
+ *    绝不让内容溢出去。
  *
- * **惩罚区是"固定 14 格 + 横向滚动"**，不是"算能放几格再动态加"：
- * 格数跟宽度解耦，就没有"宽度还没量出来 → 一格都没加 → 整块消失"这种失效路径；
- * 14 也是引擎 `AzulPunishment.punishment` 的上限，滑一下就知道后面还有几档扣分。
- *
- * 砖的大小不用外面传：预备区拿一半宽度算出来，惩罚区跟着它走，
- * 所以整块永远是 10:6，缩到对手区 1/3 宽度也不会散架。
+ * 结构就是 [R.layout.azul_workspace]，这个类只做：涂 paint、按上述规则定尺寸、写惩罚区合计。
+ * 它不认识 Tile，也不认识任何具体颜色（那是 Activity 的表）。
  */
 class AzulWorkspaceLayout @JvmOverloads constructor(
     context: Context,
@@ -55,8 +53,22 @@ class AzulWorkspaceLayout @JvmOverloads constructor(
     /** 当前惩罚区一格的边长；-1 = 还没定过。 */
     private var punishmentTile = -1
 
-    /** 一格的边长（px）。公共区拿它对齐"场上砖和我的一样大"；测量后才有值。 */
+    /** 一格的边长（px）。测量后才有值。 */
     val tileSize: Int get() = binding.azulWorkspaceFloor.cellSize
+
+    /**
+     * 指定砖高（0 = 按自己的宽度算）。
+     *
+     * 对局页用它把三个大区域的砖钉成一样大：平板上这一整块可能比卡片窄（要留出高度给盘子），
+     * 这时就不能再让宽度反过来把砖放大。
+     */
+    var tileSizeOverride: Int = 0
+        set(value) {
+            if (field != value) {
+                field = value
+                requestLayout()
+            }
+        }
 
     /**
      * 小号排版（其他玩家）：惩罚区里**不印格子上的 −1/−2**，只保留右边那个合计。
@@ -88,14 +100,36 @@ class AzulWorkspaceLayout @JvmOverloads constructor(
         applyCompact()
     }
 
+    // ── 尺寸 ────────────────────────────────────────────────────────────────
+
+    /** 棋盘（两排 5×5 + 惩罚区）在给定砖高下要占多高。对局页排整页时用它。 */
+    fun boardHeightForTile(tile: Int): Int =
+        (tile * AzulGridLayout.SPAN + gap * (AzulGridLayout.SPAN + 1)) + punishmentMargin + tile
+
+    /** 给定"棋盘那一行"的可用宽度时，中间那列三角形多宽。 */
+    fun arrowWidthFor(totalWidth: Int): Int = nominalArrowWidth(totalWidth)
+
+    /** 只按宽度算，能撑到多大的砖（不考虑高度限制）。 */
+    fun tileForWidth(totalWidth: Int): Int = AzulGridLayout.cellSizeFor(
+        ((totalWidth - nominalArrowWidth(totalWidth)) / 2).coerceAtLeast(1),
+        gap,
+    )
+
+    private val punishmentMargin: Int
+        get() = (binding.azulWorkspacePunishment.layoutParams as? LayoutParams)?.topMargin ?: 0
+
+    private fun nominalArrowWidth(totalWidth: Int): Int =
+        (totalWidth * ARROW_RATIO).toInt()
+            .coerceIn(context.dp2px(ARROW_MIN_DP), context.dp2px(ARROW_MAX_DP))
+            .coerceAtLeast(1)
+
     // ── 数据 ────────────────────────────────────────────────────────────────
 
     /**
      * @param floor `AzulFloor.rows` 换成 paint 之后：第 i 行 (砖, 个数)，第 i 行最多 i+1 个
      * @param wall `AzulWall.grid[row][col]` 换成 paint 之后；**每格都要给**（空位的淡色也由调用方算好）
      * @param punishment `AzulPunishment.tiles` 换成 paint 之后
-     * @param empty 空位的 paint。**必须给**：空位要能"擦回原样"，
-     *              否则一行砖收走后那一行还留着上一手的颜色
+     * @param empty 空位的 paint。**必须给**：空位要能"擦回原样"
      */
     fun bind(
         floor: List<Pair<AzulTilePaint, Int>?>,
@@ -112,17 +146,10 @@ class AzulWorkspaceLayout @JvmOverloads constructor(
         paintPunishment()
     }
 
-    /** 高亮预备区某一行（交互接上之后用：点一行 → 亮一行）。 */
-    fun highlightFloor(row: Int, on: Boolean) {
-        val pos = (0..4).map { col -> col to row }
-        binding.azulWorkspaceFloor.setHighlightOnly(if (on) pos else emptyList())
-    }
-
     // ── 交互 ────────────────────────────────────────────────────────────────
 
     /**
      * 点预备区某一行。**只有设了它，格子才能点**：其他玩家的盘不设，就点不动。
-     * 传进来的是行号（0..4），合法性由对局页判（这里只管"点到哪一行"）。
      */
     var onFloorRowClick: ((row: Int) -> Unit)? = null
         set(value) {
@@ -147,51 +174,46 @@ class AzulWorkspaceLayout @JvmOverloads constructor(
         binding.azulWorkspaceFloor.setHighlightOnly(highlighted)
     }
 
-    // ── 测量：两块棋盘等宽，余数进中间那列三角形 ──────────────────────────────
-
-    /** 一块棋盘的宽度（左墙各一份，严格相等）。 */
-    private var gridWidth = 0
-
-    /** 中间那列三角形的宽度：名义宽度 + 奇数宽度多出来的 0/1px。 */
-    private var arrowWidth = -1
+    // ── 测量 ────────────────────────────────────────────────────────────────
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        applyBoardWidths(width)
+        val arrow = nominalArrowWidth(width)
+        val fixedTile = tileSizeOverride
 
-        // 一格多宽：和 AzulGridLayout 同一个公式、同一个 gridWidth，天然一致
-        val cell = AzulGridLayout.cellSizeFor(gridWidth, gap)
-        applyPunishmentTile(cell)
-        // 三角形在测量前就拿到尺寸，第一帧就对齐（不用等一次回填）
-        binding.azulWorkspaceArrow.setMetrics(cell, gap)
+        var tile = if (fixedTile > 0) {
+            fixedTile
+        } else {
+            tileForWidth(width)
+        }
+        // 自己算的时候还要受"给我的高度"约束：其他玩家那一排有时只剩一条缝
+        if (fixedTile <= 0 && MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+            val available = MeasureSpec.getSize(heightMeasureSpec)
+            val maxTile = ((available - punishmentMargin - gap * 6) / 6).coerceAtLeast(1)
+            tile = minOf(tile, maxTile)
+        }
+        tile = tile.coerceAtLeast(1)
+
+        val grid = tile * AzulGridLayout.SPAN + gap * (AzulGridLayout.SPAN + 1)
+        gridWidth = grid
+        // 按宽度自己算时，多出来的 0/1px 塞给中间那列；指定了砖高时它是固定宽度，棋盘居中
+        arrowWidth = if (fixedTile > 0) arrow else (width - grid * 2).coerceAtLeast(arrow)
+
+        binding.azulWorkspaceFloor.layoutParams = LayoutParams(grid, LayoutParams.WRAP_CONTENT)
+        binding.azulWorkspaceArrow.layoutParams = LayoutParams(arrowWidth, LayoutParams.WRAP_CONTENT)
+        binding.azulWorkspaceWall.layoutParams = LayoutParams(grid, LayoutParams.WRAP_CONTENT)
+
+        applyPunishmentTile(tile)
+        binding.azulWorkspaceArrow.setMetrics(tile, gap)
 
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
-    /**
-     * 分宽度：两个棋盘**等宽**，中间那列吃掉 `总宽 - 2 × 棋盘宽`（0 或 1px）。
-     *
-     * 这正是 [AzulArrowLayout] 存在的顺手好处：肉眼看到的是"中间那列有个方向箭头"，
-     * 实际上它还兜住了奇数宽度，两块棋盘永远一样大。
-     */
-    private fun applyBoardWidths(totalWidth: Int) {
-        if (totalWidth <= 0) return
-        val nominal = (totalWidth * ARROW_RATIO).toInt()
-            .coerceIn(context.dp2px(ARROW_MIN_DP), context.dp2px(ARROW_MAX_DP))
-            .coerceAtLeast(1)
-        val grid = ((totalWidth - nominal) / 2).coerceAtLeast(1)
-        val arrow = (totalWidth - grid * 2).coerceAtLeast(0)
-        if (grid == gridWidth && arrow == arrowWidth) return
+    /** 一块棋盘的宽度（左墙各一份，严格相等）。 */
+    private var gridWidth = 0
 
-        gridWidth = grid
-        arrowWidth = arrow
-        binding.azulWorkspaceFloor.layoutParams =
-            LayoutParams(grid, LayoutParams.WRAP_CONTENT)
-        binding.azulWorkspaceArrow.layoutParams =
-            LayoutParams(arrow, LayoutParams.WRAP_CONTENT)
-        binding.azulWorkspaceWall.layoutParams =
-            LayoutParams(grid, LayoutParams.WRAP_CONTENT)
-    }
+    /** 中间那列三角形的宽度。 */
+    private var arrowWidth = -1
 
     private fun applyPunishmentTile(tile: Int) {
         if (tile <= 0 || tile == punishmentTile) return
@@ -273,6 +295,7 @@ class AzulWorkspaceLayout @JvmOverloads constructor(
             TypedValue.COMPLEX_UNIT_PX,
             resources.getDimension(if (compact) BaseR.dimen.text_caption else BaseR.dimen.text_label)
         )
+        binding.azulWorkspacePenalty.gravity = Gravity.END or Gravity.CENTER_VERTICAL
     }
 
     companion object {

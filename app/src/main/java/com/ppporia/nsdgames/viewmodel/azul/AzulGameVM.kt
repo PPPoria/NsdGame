@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.poria.game.azul.AzulPhase
 import com.poria.game.azul.AzulSnapshot
+import com.poria.game.azul.AzulWall
 import com.poria.game.azul.AzulWorkspace
 import com.poria.game.azul.Tile
 import com.poria.netnsd.azul.AzulChannel
@@ -24,15 +25,16 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * 对局页的 ViewModel：**注册 `azul` 频道 + 拼装 UI 状态 + 转发动作**。
+ * 对局页的 ViewModel：**注册 `azul` 频道 + 拼装 UI 状态 + 持有"我这个回合走到哪一步"**。
  *
  * - 连接还是那条（`App.session`），这里只多挂一个频道：
  *   **房主那台机器的实例带着引擎**（服务器半边），别人的是纯客户端半边；
  * - 频道在 `init` 里 `register`、`onCleared` 里 `unregister`——**绝不关链路**，
- *   退出对局页还能回大厅（大厅的 `Lobby`、资料、图片都还在）；
+ *   退出对局页还能回大厅；
  * - 局面只有一份真相：服务器推的 `AzulSnapshot`；规则在 `:game-core` 的 `AzulEngine` 里，
- *   这个 VM **一行判定都不写**（`myTurn` 只是给 UI 提示，真校验在服务器）；
- * - 名字和头像还是 `profile` 频道给的，和房间页同一套查法。
+ *   这个 VM **一行判定都不写**（[AzulGameUiState.canPick] / [AzulGameUiState.targets] 只是给 UI 的提示，
+ *   真校验在服务器）；
+ * - 两步选砖的阶段（[AzulAction]）也在这里：Activity 不再自己记"选中了哪一摞"。
  */
 class AzulGameVM : ViewModel() {
 
@@ -61,36 +63,95 @@ class AzulGameVM : ViewModel() {
     private val seatIndex: Map<String, Int> =
         connection?.lobby?.state?.value?.snapshot?.players?.associate { it.id to it.seat }.orEmpty()
 
+    /** 我这个回合走到哪一步。 */
+    private val action = MutableStateFlow<AzulAction>(AzulAction.Idle)
+
+    private var lastSeq = Int.MIN_VALUE
+    private var lastNote: String? = null
+
     val state: StateFlow<AzulGameUiState> = combine(
         gameState,
         profiles,
         images,
-    ) { game, known, _ -> game.toUiState(known) }
+        action,
+    ) { game, known, _, act -> game.toUiState(known, act) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = gameState.value.toUiState(profiles.value),
+            initialValue = gameState.value.toUiState(profiles.value, action.value),
         )
 
     init {
         viewModelScope.launch {
             profiles.collect { known -> requestImages(known) }
         }
+        // 新局面 / 新提示 = 上一步已经落地（或者被拒了）：交互阶段回到 Idle。
+        // 注意这是**异步**的，所以 toUiState 里还会再"消毒"一次（见 sanitize），
+        // 免得某几毫秒里 UI 拿着已经不存在的那盘砖去高亮。
+        viewModelScope.launch {
+            gameState.collect { game ->
+                val seq = game.snapshot?.seq ?: -1
+                if (seq != lastSeq || game.note != lastNote) {
+                    lastSeq = seq
+                    lastNote = game.note
+                    action.value = AzulAction.Idle
+                }
+            }
+        }
     }
 
-    // ── 动作（发命令，结果以服务器推回来的局面为准）──────────────────────────
+    // ── 两步选砖（状态都在这里，Activity 只调这几个方法）────────────────────
 
-    /** 从工厂盘拿砖：[plate] 必须是那个盘子上的全部砖（服务器靠它认盘子）。 */
-    fun takeFromPlate(row: Int, tile: Tile, plate: List<Tile>) {
-        session.takeFromPlate(row, tile, plate)
+    /** 第一步 A：点工厂盘里的某一块砖。再次点同一块 = 取消。 */
+    fun pickPlate(plateIndex: Int, tile: Tile) {
+        if (!canPick()) return
+        val plate = gameState.value.snapshot?.desktop?.plates?.getOrNull(plateIndex) ?: return
+        if (tile !in plate.tiles) return
+        togglePick(AzulSource.Plate(plateIndex, plate.tiles), tile)
     }
 
-    fun takeFromRedundant(row: Int, tile: Tile) {
-        session.takeFromRedundant(row, tile)
+    /** 第一步 B：点中央区的某一种砖。 */
+    fun pickCenter(tile: Tile) {
+        if (!canPick()) return
+        val redundant = gameState.value.snapshot?.desktop?.redundant ?: return
+        if (tile !in redundant) return
+        togglePick(AzulSource.Center, tile)
     }
 
-    // 没有"下一轮"这类动作：一轮结束 / 开下一轮由服务器的引擎自己判（`nowCanFinishRound`），
-    // 客户端只负责把每次 take 发出去、把推回来的局面画出来。
+    /** 取消选中。 */
+    fun clearPick() {
+        if (action.value !is AzulAction.Submitted) action.value = AzulAction.Idle
+    }
+
+    /**
+     * 第二步：点预备区某一行。
+     *
+     * 只认"高亮着的行"（[AzulGameUiState.targets]），点到别处什么都不做；
+     * 发出去之后进入 [AzulAction.Submitted]，等服务器推新局面再回到 Idle。
+     */
+    fun take(row: Int) {
+        val picked = action.value as? AzulAction.Picked ?: return
+        val game = gameState.value
+        val snapshot = game.snapshot ?: return
+        if (!canPick()) return
+        if (row !in targetsOf(snapshot, game.myId, picked.tile)) return
+
+        action.value = AzulAction.Submitted
+        when (val source = picked.source) {
+            is AzulSource.Plate -> session.takeFromPlate(row, picked.tile, source.tiles)
+            AzulSource.Center -> session.takeFromRedundant(row, picked.tile)
+        }
+    }
+
+    private fun togglePick(source: AzulSource, tile: Tile) {
+        val next = AzulAction.Picked(source, tile)
+        action.value = if (action.value == next) AzulAction.Idle else next
+    }
+
+    /** 现在能不能点砖（**提示用**，真校验在服务器）。 */
+    private fun canPick(): Boolean = gameState.value.run {
+        myTurn && phase == AzulPhase.RoundPlaying
+    }
 
     override fun onCleared() {
         // **不注销频道、更不关链路**：对局频道跟着连接活（房间/引擎/局面都还要用），
@@ -109,8 +170,15 @@ class AzulGameVM : ViewModel() {
         }
     }
 
-    private fun AzulGameState.toUiState(known: Map<String, Profile>): AzulGameUiState {
+    private fun AzulGameState.toUiState(
+        known: Map<String, Profile>,
+        rawAction: AzulAction,
+    ): AzulGameUiState {
         val snapshot = snapshot
+        // 局面变了的那几毫秒里，手里那摞砖可能已经不在了：认不出来就当作没选
+        val effective = sanitize(rawAction, snapshot)
+        val picking = effective is AzulAction.Picked && myTurn && phase == AzulPhase.RoundPlaying
+
         return AzulGameUiState(
             online = online,
             myId = myId,
@@ -125,7 +193,62 @@ class AzulGameVM : ViewModel() {
             // 开局的座位数：有局面就用局面的，还没到就用大厅记下的那份。
             // UI 用它**先把布局占出来**（其他玩家几格、盘子几个），免得快照一到整页重排。
             seats = snapshot?.desktop?.players?.size?.takeIf { it >= 2 } ?: seatIndex.size,
+            action = effective,
+            targets = if (picking && snapshot != null) {
+                targetsOf(snapshot, myId, (effective as AzulAction.Picked).tile)
+            } else emptyList(),
+            canPick = myTurn && phase == AzulPhase.RoundPlaying,
         )
+    }
+
+    /** 选中的来源在当前局面里还成立吗。 */
+    private fun sanitize(action: AzulAction, snapshot: AzulSnapshot?): AzulAction {
+        if (action !is AzulAction.Picked) return action
+        val desktop = snapshot?.desktop ?: return AzulAction.Idle
+        return when (val source = action.source) {
+            is AzulSource.Plate ->
+                if (desktop.plates.any { it.tiles == source.tiles }) action else AzulAction.Idle
+            AzulSource.Center ->
+                if (desktop.redundant.contains(action.tile)) action else AzulAction.Idle
+        }
+    }
+
+    /**
+     * 这一色能放进哪几行：**只是给玩家的高亮提示**，真判定在引擎。
+     *
+     * 条件：这一行是空的或者同色、还没填满、而且墙面上这一行还没铺过这个颜色
+     * （引擎的 `AzulWall.add` 会拒绝同一行出现重复颜色）。
+     *
+     * 一行都不合规时的退路（否则玩家会"点不动"）：挑**已经装着别的颜色的行**——
+     * 引擎对这种行的行为是把进来的砖全丢进惩罚区（`AzulFloor.add` 里 `tile != oriTile` 那一支），
+     * 行本身不动、墙面也不会被写进重复颜色，是唯一"安全丢弃"的方式。
+     * 连这种行都没有（五行全空/全同色但墙面都堵死）时才退到全部五行——那种角落情况下
+     * 更该由引擎补一条"直接丢地板"的命令，UI 只能先让人能动。
+     */
+    private fun targetsOf(snapshot: AzulSnapshot, playerId: String, tile: Tile): List<Int> {
+        val workspace: AzulWorkspace = snapshot.desktop.workspaces[playerId] ?: return emptyList()
+        val rows = workspace.floor.rows
+        val grid = workspace.wall.grid
+
+        val legal = (0..4).filter { row ->
+            val line = rows.getOrNull(row)
+            val length = row + 1
+            val quantity = line?.second ?: 0
+            val sameColor = line?.first == null || line.first == tile
+            val hasRoom = quantity < length
+            // 直接读引擎那张"颜色 × 行 → 列"的表（:game-core 的 AzulWall.tileColIdx），
+            // 不绕到 UI 层去拿，免得 VM 反过来依赖 ui 包
+            val col = AzulWall.tileColIdx[tile]?.getOrNull(row) ?: -1
+            val wallFree = col >= 0 && grid.getOrNull(row)?.getOrNull(col) == null
+            sameColor && hasRoom && wallFree
+        }
+        if (legal.isNotEmpty()) return legal
+
+        val dumpable = (0..4).filter { row ->
+            val line = rows.getOrNull(row)
+            line?.first != null && line.first != tile
+        }
+        return dumpable.ifEmpty { (0..4).toList() }
     }
 
     private fun playerOf(
@@ -153,7 +276,7 @@ class AzulGameVM : ViewModel() {
     }
 }
 
-/** 对局页要渲染的东西：服务器推来的局面 + 拼好的玩家条目。 */
+/** 对局页要渲染的东西：服务器推来的局面 + 拼好的玩家条目 + 我这一步走到哪。 */
 data class AzulGameUiState(
     /** 收到过局面才能操作。 */
     val online: Boolean = false,
@@ -172,8 +295,21 @@ data class AzulGameUiState(
      * 所以对局页可以在第一帧就把"几个对手、几个盘子"的位置占好，不会先塌一下再撑开。
      */
     val seats: Int = 0,
+    /**
+     * 我这个回合走到哪一步。界面（高亮、流光、能不能点）全部从它推出来，
+     * Activity 不再自己维护"选中了哪一摞"。
+     */
+    val action: AzulAction = AzulAction.Idle,
+    /** [action] 是 Picked 时，这一色能放进哪几行（**提示**，真校验在服务器）。 */
+    val targets: List<Int> = emptyList(),
+    /** 现在能不能点砖（该我动 + 这一轮正在打）。 */
+    val canPick: Boolean = false,
 ) {
     val canAct: Boolean get() = online && snapshot != null
+
+    /** 选中的砖是从哪儿来的；没选就是 null。 */
+    val pickedSource: AzulSource?
+        get() = (action as? AzulAction.Picked)?.source
 }
 
 data class AzulPlayerUi(

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 棋盘底座：这一整块是本页最亮的"瓷白"，视线落点。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="@dimen/corner_s" />
+    <solid android:color="@color/azul_board_bg" />
+</shape>

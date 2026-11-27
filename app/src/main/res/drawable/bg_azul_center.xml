@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 公共区底板：比桌面亮一档，让盘子那一片"抬"起来。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="@dimen/corner_m" />
+    <solid android:color="@color/azul_center_bg" />
+</shape>

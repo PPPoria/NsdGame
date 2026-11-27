@@ -16,7 +16,7 @@
     app:cardBackgroundColor="@color/azul_slot"
     app:cardCornerRadius="4dp"
     app:cardElevation="0dp"
-    app:strokeColor="?attr/colorOutlineVariant"
+    app:strokeColor="@color/azul_grout"
     app:strokeWidth="1dp">
 
     <View

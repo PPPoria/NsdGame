@@ -40,6 +40,20 @@ class AzulGridLayout @JvmOverloads constructor(
         private set
 
     /**
+     * 指定一格多大（0 = 按宽度自己算）。
+     *
+     * 工作区用它"按砖高反推棋盘宽度"：平板上一格砖可能被高度卡住，
+     * 这时棋盘比卡片窄，靠这个把宽度精确钉死（而不是反过来又被宽度放大）。
+     */
+    var tileSize: Int = 0
+        set(value) {
+            if (field != value) {
+                field = value
+                requestLayout()
+            }
+        }
+
+    /**
      * 点某一格。**只有设置了它，格子才可点**：其他玩家的盘不该能点，
      * 所以那边保持 null，连监听的挂不上去。
      */
@@ -70,9 +84,11 @@ class AzulGridLayout @JvmOverloads constructor(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val side = when (MeasureSpec.getMode(widthMeasureSpec)) {
+        val side = when {
+            // 指定了砖高：边长由砖高反推（5 格 + 6 道缝）
+            tileSize > 0 -> tileSize * SPAN + gap * (SPAN + 1)
             // 宽度没定（UNSPECIFIED）才退化成"取宽高里小的"
-            MeasureSpec.UNSPECIFIED -> minOf(
+            MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED -> minOf(
                 MeasureSpec.getSize(widthMeasureSpec),
                 MeasureSpec.getSize(heightMeasureSpec)
             )

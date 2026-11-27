@@ -33,8 +33,19 @@ class AzulPlayerLayout @JvmOverloads constructor(
     /** 他的工作区（棋盘）。 */
     val workspace: AzulWorkspaceLayout
 
+    /** 头那一行的实测高度（对局页排整页时用来算固定高度）。 */
+    val headerHeight: Int get() = binding.azulPlayerHeader.measuredHeight
+
     init {
         orientation = VERTICAL
+        // 玩家卡：一整块近瓷白，和公共区/桌面分层
+        setBackgroundResource(R.drawable.bg_azul_card)
+        setPadding(
+            context.dp2px(4),
+            context.dp2px(4),
+            context.dp2px(4),
+            context.dp2px(4),
+        )
         binding = AzulPlayerBinding.inflate(LayoutInflater.from(context), this)
         workspace = binding.azulPlayerWorkspace
     }

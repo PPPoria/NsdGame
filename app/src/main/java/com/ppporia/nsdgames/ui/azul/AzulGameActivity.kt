@@ -2,25 +2,28 @@ package com.ppporia.nsdgames.ui.azul
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.os.Build
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
-import androidx.core.view.doOnLayout
 import com.google.android.material.color.MaterialColors
 import com.poria.base.R as BaseR
 import com.poria.base.ui.BaseActivity
 import com.poria.game.azul.AzulPhase
 import com.poria.game.azul.AzulPlate
-import com.poria.game.azul.AzulSnapshot
-import com.poria.game.azul.AzulWorkspace
 import com.poria.game.azul.Tile
 import com.ppporia.nsdgames.R
 import com.ppporia.nsdgames.databinding.ActivityAzulGameBinding
+import com.ppporia.nsdgames.viewmodel.azul.AzulAction
 import com.ppporia.nsdgames.viewmodel.azul.AzulGameUiState
 import com.ppporia.nsdgames.viewmodel.azul.AzulGameVM
 import com.ppporia.nsdgames.viewmodel.azul.AzulPlayerUi
+import com.ppporia.nsdgames.viewmodel.azul.AzulSource
 import java.io.File
 
 /**
@@ -61,24 +64,19 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
     /** 头像解码缓存：同一个文件只解一次（和房间页同一套写法）。 */
     private val avatarBitmaps = HashMap<String, Bitmap>()
 
-    /** 砖的颜色表：**全对局页唯一一份**。 */
+    /** 1、砖的颜色表：**全对局页唯一一份**。 */
+    /** 2、paint → Tile 的反查（点选回调是 paint 维度，发命令要 Tile）。 */
+    /** 3、墙面空位的淡色版本：同一套颜色往背景上混，深浅主题都成立。 */
+    /** 4、空位（预备区空格、惩罚区空格）的 paint。 */
     private lateinit var tilePaints: Map<Tile, AzulTilePaint>
-
-    /** paint → Tile 的反查（点选回调是 paint 维度，发命令要 Tile）。 */
     private lateinit var tileOfPaint: Map<AzulTilePaint, Tile>
-
-    /** 墙面空位的淡色版本：同一套颜色往背景上混，深浅主题都成立。 */
     private lateinit var faintPaints: Map<Tile, AzulTilePaint>
-
-    /** 空位（预备区空格、惩罚区空格）的 paint。 */
     private lateinit var emptyPaint: AzulTilePaint
 
     /** 五种颜色的固定顺序（统计形态按这个顺序列，位置才不会跳）。 */
     private val palette: List<AzulTilePaint> get() = AzulTiles.colors.map(::paintOf)
 
-    /** 选中了哪一坨砖：`plate = null` 表示中央区。 */
-    private var selection: Selection? = null
-
+    /** 上一次渲染的状态：只是为了在"点不动"的时候说得出原因，不放业务状态。 */
     private var lastSeq = -1
     private var lastNote: String? = null
     private var lastUi: AzulGameUiState? = null
@@ -95,28 +93,138 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
 
     override fun initView() {
         buildPaints()
+        makeSystemBarsTransparent()
 
-        // 公共区那一排砖的高度 = 我的砖的实测边长：这是"场上砖和我的砖一样大"的落点
-        binding.azulMe.workspace.doOnLayout {
-            val tile = binding.azulMe.workspace.tileSize
-            if (tile > 0) binding.azulRedundant.tileSize = tile
-        }
+        // 两个固定区的高度、盘子/中央区的砖高，都是"砖高 t"一个数算出来的；
+        // 布局一有变化就重算（首帧量不到尺寸，等 layout 回调再来）
+        binding.root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applySizes() }
 
-        // 第一步：点盘子里的砖 / 中央区的砖
+        // 两步选砖：这里只把"点了什么"翻译成 VM 的方法调用，
+        // 阶段（选中/已提交/能不能点）全在 state.action 里，界面照着画就行
         binding.azulPlates.onTileClick = { plateIndex, paint ->
             val tile = tileOfPaint[paint]
-            val plate = currentPlates()?.getOrNull(plateIndex)
-            if (tile != null && plate != null) select(Selection(plate.tiles, tile))
+            if (tile != null) {
+                if (lastUi?.canPick == true) vm.pickPlate(plateIndex, tile) else hintWhyNot()
+            }
         }
         binding.azulRedundant.onTileClick = { paint ->
-            tileOfPaint[paint]?.let { tile -> select(Selection(null, tile)) }
+            val tile = tileOfPaint[paint]
+            if (tile != null) {
+                if (lastUi?.canPick == true) vm.pickCenter(tile) else hintWhyNot()
+            }
         }
-        // 第二步：点预备区某一行
-        binding.azulMe.workspace.onFloorRowClick = { row -> commit(row) }
+        // 第二步：点预备区某一行（点空了 / 点不合法的行，VM 会自己忽略）
+        binding.azulMe.workspace.onFloorRowClick = { row ->
+            if (lastUi?.action is AzulAction.Picked) vm.take(row)
+            else toast(getString(R.string.azul_pick_first))
+        }
+    }
+
+    /** 上一次算出来的版面；值没变就不动，避免布局来回抖。 */
+    private var sizedTile = -1
+    private var sizedMyZone = -1
+    private var sizedCenter = -1
+
+    /**
+     * 整页尺寸只由**一个数**决定：砖高 [tile]。
+     *
+     * - 盘子里的砖、中央区的砖、我的棋盘上的砖 **一样大**（触屏体验优先）；
+     * - 我的操作区、公共区：高度按砖高算死，任何时候都不会被挤；
+     * - 其他玩家那一排：吃掉剩下的高度（它是 `weight=1`），卡片在里面垂直居中。
+     *
+     * 平板的问题就出在这：屏幕越宽，我的棋盘按宽度等比放大得越狠，把公共区挤成一条缝，
+     * 盘子只能缩。所以这里的 tile 从"宽度允许的最大值"往下试，
+     * 取第一个让**固定区 + 对手区自然高度**装得下的值——宽屏时宁可让我的棋盘窄一点居中，
+     * 也要保证三处砖一样大。
+     */
+    private fun applySizes() {
+        val root = binding.root
+        val contentW = root.width - root.paddingLeft - root.paddingRight
+        val contentH = root.height - root.paddingTop - root.paddingBottom
+        if (contentW <= 0 || contentH <= 0) return
+
+        val myCard = binding.azulMe
+        val others = binding.azulOthers
+        val myWorkspace = myCard.workspace
+        val myHeader = myCard.headerHeight
+        val compactHeader = (others.getChildAt(0) as? AzulPlayerLayout)?.headerHeight ?: 0
+        if (myHeader <= 0 || compactHeader <= 0 || others.childCount == 0) return // 还没量出来
+
+        val padV = myCard.paddingTop + myCard.paddingBottom
+        val padH = myCard.paddingStart + myCard.paddingEnd
+        val gainPadV = binding.azulGainTile.paddingTop + binding.azulGainTile.paddingBottom
+        val gainPadH = binding.azulGainTile.paddingStart + binding.azulGainTile.paddingEnd
+        val gainMargin = (binding.azulGainTile.layoutParams as LinearLayout.LayoutParams).topMargin
+        val meMargin = (myCard.layoutParams as LinearLayout.LayoutParams).topMargin
+        val redundantMargin =
+            (binding.azulRedundant.layoutParams as LinearLayout.LayoutParams).topMargin
+
+        // 其他玩家那张卡的"自然高度"：只跟它的宽度有关（他们按自己的宽度算砖），是个常量
+        val stageGap = resources.getDimensionPixelSize(BaseR.dimen.space_s)
+        val oppCardW = ((contentW - stageGap * (others.childCount - 1)) / others.childCount)
+            .coerceAtLeast(1)
+        val oppTile = myWorkspace.tileForWidth((oppCardW - padH).coerceAtLeast(1))
+        val oppCardH = padV + compactHeader + myWorkspace.boardHeightForTile(oppTile)
+
+        val platesW = (contentW - gainPadH).coerceAtLeast(1)
+        fun myZoneHeight(tile: Int) = padV + myHeader + myWorkspace.boardHeightForTile(tile)
+        fun centerHeight(tile: Int) =
+            gainPadV + binding.azulPlates.gridHeightForTile(tile, platesW) + redundantMargin + tile
+
+        // 从"宽度允许的最大砖高"往下试
+        val maxTile = myWorkspace.tileForWidth((contentW - padH).coerceAtLeast(1))
+        val minTile = resources.displayMetrics.density.let { (MIN_TILE_DP * it).toInt() }
+        var tile = maxTile
+        while (tile > minTile) {
+            val needed = myZoneHeight(tile) + gainMargin + centerHeight(tile) + meMargin + oppCardH
+            if (needed <= contentH) break
+            tile--
+        }
+
+        val myZone = myZoneHeight(tile)
+        val center = centerHeight(tile)
+        if (tile == sizedTile && myZone == sizedMyZone && center == sizedCenter) return
+        sizedTile = tile
+        sizedMyZone = myZone
+        sizedCenter = center
+
+        // 三处砖统一成 tile：我的棋盘、盘子、中央区
+        myWorkspace.tileSizeOverride = tile
+        binding.azulPlates.tileSize = tile
+        binding.azulRedundant.tileSize = tile
+
+        // 两个固定区的高度；剩下的全归"其他玩家"（它是 weight=1）
+        myCard.layoutParams = (myCard.layoutParams as LinearLayout.LayoutParams).apply {
+            height = myZone
+            weight = 0f
+        }
+        binding.azulGainTile.layoutParams =
+            (binding.azulGainTile.layoutParams as LinearLayout.LayoutParams).apply {
+                height = center
+                weight = 0f
+            }
     }
 
     override suspend fun bindUi() {
         vm.state.collect { render(it) }
+    }
+
+    /**
+     * 底部系统栏（三键虚拟键 / 全面屏手势条）铺到桌面色上。
+     *
+     * 光把 `navigationBarColor` 设透明还不够：Android 10+ 会按内容亮度再给导航栏盖一层
+     * **对比度白膜**（`isNavigationBarContrastEnforced`），在暖沙底色上就是一条很突兀的白边。
+     * 所以两件事一起做：`enableEdgeToEdge` 用全透明 scrim，再显式关掉对比度强制。
+     *
+     * `detectDarkMode = { false }`：本应用锁了日间，系统图标（电量/时间/返回键）必须按
+     * 浅色底来画成深色，否则系统开深色时白图标会糊在沙色上。
+     */
+    private fun makeSystemBarsTransparent() {
+        val transparent = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { false }
+        enableEdgeToEdge(statusBarStyle = transparent, navigationBarStyle = transparent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
     }
 
     // ── 颜色表 ──────────────────────────────────────────────────────────────
@@ -164,9 +272,8 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
         val snapshot = ui.snapshot
         val seq = snapshot?.seq ?: -1
         if (seq != lastSeq) {
-            // 局面变了：之前那一步的选中作废（那一摞砖可能已经不在了）
+            // 局面变了：上一条拒绝提示可以重新弹了（选中态由 VM 自己清）
             lastSeq = seq
-            selection = null
             lastNote = null
         }
         lastUi = ui
@@ -191,7 +298,11 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
         }
         // 还空着的槽位（局面/资料还没到）也照常画，尺寸和真玩家一样，不会等会儿才撑开
         for (index in others.size until binding.azulOthers.childCount) {
-            bindPlayer(binding.azulOthers.getChildAt(index) as AzulPlayerLayout, null, compact = true)
+            bindPlayer(
+                binding.azulOthers.getChildAt(index) as AzulPlayerLayout,
+                null,
+                compact = true
+            )
         }
         bindPlayer(binding.azulMe, me, compact = false)
 
@@ -212,10 +323,10 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
             ) paintOf(Tile.FirstAct) else null,
         )
 
-        val tile = binding.azulMe.workspace.tileSize
-        if (tile > 0) binding.azulRedundant.tileSize = tile
+        // 人数/盘子数可能刚变，重新算一遍固定高度的两个区（没变就什么都不做）
+        applySizes()
 
-        applyInteraction()
+        applyAction(ui)
         showNoteOnce(ui.note)
     }
 
@@ -255,105 +366,37 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
         return bitmap
     }
 
-    // ── 两步选砖 ────────────────────────────────────────────────────────────
-
-    private data class Selection(
-        /** 盘子上的砖（发命令时要整份，服务器靠它认盘子）；null = 中央区。 */
-        val plate: List<Tile>?,
-        val tile: Tile,
-    )
-
-    private fun currentPlates(): List<AzulPlate>? =
-        lastUi?.snapshot?.desktop?.plates
-
-    /** 第一步：选中一坨砖；再点同一个位置 = 取消。 */
-    private fun select(selection: Selection) {
-        val ui = lastUi ?: return
-        if (!ui.myTurn) {
-            toast(getString(R.string.azul_not_my_turn))
-            return
-        }
-        // 一轮打完到下一轮开始之间（引擎那 1.5 秒）谁都不能拿砖，点了也只会被服务器拒
-        if (ui.phase != AzulPhase.RoundPlaying) {
-            toast(getString(R.string.azul_settling))
-            return
-        }
-        this.selection = if (this.selection == selection) null else selection
-        applyInteraction()
-    }
-
-    /** 第二步：点了某一行。只认高亮着的行，其余点了个寂寞。 */
-    private fun commit(row: Int) {
-        val ui = lastUi ?: return
-        val selected = selection ?: return
-        if (row !in targetsOf(ui, selected.tile)) return
-
-        selection = null
-        applyInteraction()
-        val plate = selected.plate
-        if (plate != null) {
-            vm.takeFromPlate(row, selected.tile, plate)
-        } else {
-            vm.takeFromRedundant(row, selected.tile)
-        }
-    }
-
-    /** 把选中态、可选行、来源高亮同步到界面上。 */
-    private fun applyInteraction() {
-        val ui = lastUi
-        val selected = selection
-        // 只有"该我动 + 已经选好来源"时才有可选行
-        val acting: AzulGameUiState? = ui?.takeIf { it.myTurn }
-
-        val targets = if (selected != null && acting != null) {
-            targetsOf(acting, selected.tile)
-        } else emptyList()
-        binding.azulMe.workspace.setRowTargets(targets)
-
-        val plates = ui?.snapshot?.desktop?.plates
-        val plateIndex = if (selected?.plate != null && plates != null) {
-            plates.indexOfFirst { it.tiles == selected.plate }
-        } else -1
-        val paint = selected?.let { paintOf(it.tile) }
-        binding.azulPlates.setSelected(if (plateIndex >= 0) plateIndex else null, paint)
-        binding.azulRedundant.setSelected(if (selected != null && plateIndex < 0) paint else null)
-    }
+    // ── 交互的"画"：状态全在 state.action 里，这里只负责照着画 ─────────────────
 
     /**
-     * 这一色能放进哪几行：**只是给玩家的高亮提示**，真判定在引擎。
+     * 按 [AzulGameUiState.action] 上色：
+     * - `Picked`：来源那几块砖**流光**，我的盘上 [AzulGameUiState.targets] 那几行高亮、其余压暗；
+     * - `Idle` / `Submitted`：全部清掉（等待期间什么都不能点，界面上也不该还有"可以点"的样子）。
      *
-     * 条件：这一行是空的或者同色、还没填满、而且墙面上这一行还没铺过这个颜色
-     * （引擎的 `AzulWall.add` 会拒绝同一行出现重复颜色）。
-     *
-     * 一行都不合规时的退路（否则玩家会"点不动"）：挑**已经装着别的颜色的行**——
-     * 引擎对这种行的行为是把进来的砖全丢进惩罚区（`AzulFloor.add` 里 `tile != oriTile` 那一支），
-     * 行本身不动、墙面也不会被写进重复颜色，是唯一"安全丢弃"的方式。
-     * 连这种行都没有（五行全空/全同色但墙面都堵死）时才退到全部五行——那种角落情况下
-     * 更该由引擎补一条"直接丢地板"的命令，UI 只能先让人能动。
+     * 想给别的阶段加动画（比如 `Submitted` 时来一条扫光），在这一处按 `when` 分支加就行——
+     * 状态变化会自己走到这里，不需要 Activity 里另留一份变量。
      */
-    private fun targetsOf(ui: AzulGameUiState, tile: Tile): List<Int> {
-        val snapshot: AzulSnapshot = ui.snapshot ?: return emptyList()
-        val workspace: AzulWorkspace = snapshot.desktop.workspaces[ui.myId] ?: return emptyList()
-        val rows = workspace.floor.rows
-        val grid = workspace.wall.grid
+    private fun applyAction(ui: AzulGameUiState) {
+        binding.azulMe.workspace.setRowTargets(ui.targets)
 
-        val legal = (0..4).filter { row ->
-            val line = rows.getOrNull(row)
-            val length = row + 1
-            val quantity = line?.second ?: 0
-            val sameColor = line?.first == null || line.first == tile
-            val hasRoom = quantity < length
-            val col = AzulTiles.columnOf(tile, row)
-            val wallFree = col >= 0 && grid.getOrNull(row)?.getOrNull(col) == null
-            sameColor && hasRoom && wallFree
+        val picked = ui.action as? AzulAction.Picked
+        val paint = picked?.let { paintOf(it.tile) }
+        val plateIndex = when (val source = picked?.source) {
+            is AzulSource.Plate -> source.index
+            else -> -1
         }
-        if (legal.isNotEmpty()) return legal
+        binding.azulPlates.setSelected(if (plateIndex >= 0) plateIndex else null, paint)
+        binding.azulRedundant.setSelected(if (picked?.source == AzulSource.Center) paint else null)
+    }
 
-        val dumpable = (0..4).filter { row ->
-            val line = rows.getOrNull(row)
-            line?.first != null && line.first != tile
+    /** 能点的时候点不动，给一句原因（真正拦下来的还是 VM 和服务器）。 */
+    private fun hintWhyNot() {
+        val ui = lastUi ?: return
+        if (ui.myTurn && ui.phase != AzulPhase.RoundPlaying) {
+            toast(getString(R.string.azul_settling))
+        } else if (!ui.myTurn) {
+            toast(getString(R.string.azul_not_my_turn))
         }
-        return dumpable.ifEmpty { (0..4).toList() }
     }
 
     private fun showNoteOnce(note: String?) {
@@ -392,7 +435,10 @@ class AzulGameActivity : BaseActivity<ActivityAzulGameBinding>() {
     }
 
     private companion object {
-        /** 空位淡色往背景上混多少（越大越淡）。0.55 在深浅主题下都还看得出颜色。 */
+        /** 空位淡色往背景上混多少（越大越淡）。0.55 在浅色底上还看得出颜色。 */
         private const val FAINT_RATIO = 0.55f
+
+        /** 砖高的下限：再挤也不让棋盘小到点不动。 */
+        private const val MIN_TILE_DP = 22
     }
 }

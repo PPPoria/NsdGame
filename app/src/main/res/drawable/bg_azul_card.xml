@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 玩家卡（我 + 其他玩家）：近瓷白，比棋盘低一档、比公共区高一档。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="@dimen/corner_m" />
+    <solid android:color="@color/azul_card_bg" />
+</shape>

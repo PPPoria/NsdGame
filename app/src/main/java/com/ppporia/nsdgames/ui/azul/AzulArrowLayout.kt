@@ -2,13 +2,13 @@ package com.ppporia.nsdgames.ui.azul
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.util.AttributeSet
 import android.view.View
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
-import com.google.android.material.color.MaterialColors
+import com.ppporia.nsdgames.R
 
 /**
  * 两块棋盘中间那一列**朝右的等腰三角形**（一行一个，共 5 个）。
@@ -29,13 +29,9 @@ class AzulArrowLayout @JvmOverloads constructor(
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        val base = MaterialColors.getColor(
-            this@AzulArrowLayout,
-            android.R.attr.textColorSecondary,
-            Color.GRAY,
-        )
-        // 只是"方向提示"，压淡一点，别和砖抢注意力
-        color = ColorUtils.setAlphaComponent(base, ALPHA)
+        // 勾缝色：和格子描边同一支颜料，只是淡一点——它只是方向提示，别和砖抢注意力
+        val grout = ContextCompat.getColor(context, R.color.azul_grout)
+        color = ColorUtils.setAlphaComponent(grout, ALPHA)
     }
 
     private val path = Path()
@@ -87,7 +83,7 @@ class AzulArrowLayout @JvmOverloads constructor(
         /** 和 [AzulGridLayout] 的 span 一致。 */
         private const val ROWS = 5
 
-        /** 0x8C ≈ 55%：深浅主题下都能看见，又不至于抢眼。 */
-        private const val ALPHA = 0x8C
+        /** 0xB3 ≈ 70%：勾缝色再淡一档。 */
+        private const val ALPHA = 0xB3
     }
 }

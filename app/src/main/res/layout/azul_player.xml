@@ -38,10 +38,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:background="@drawable/bg_corner_pill"
-                android:backgroundTint="?attr/colorPrimaryContainer"
+                android:backgroundTint="@color/azul_accent"
                 android:gravity="center"
                 android:includeFontPadding="false"
-                android:textColor="?attr/colorOnPrimaryContainer"
+                android:textColor="@android:color/white"
                 android:textSize="@dimen/text_label"
                 android:textStyle="bold"
                 tools:text="小" />
@@ -65,7 +65,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="@dimen/space_xs"
             android:fontVariationSettings="'wght' 700"
-            android:textColor="?attr/colorPrimary"
+            android:textColor="@color/azul_accent"
             android:textSize="@dimen/text_subtitle"
             android:textStyle="bold"
             tools:text="27 分" />
@@ -76,7 +76,7 @@
             android:layout_height="8dp"
             android:layout_marginStart="@dimen/space_s"
             android:background="@drawable/bg_corner_pill"
-            android:backgroundTint="?attr/colorPrimary"
+            android:backgroundTint="@color/azul_accent"
             android:visibility="invisible"
             tools:visibility="visible" />
     </LinearLayout>

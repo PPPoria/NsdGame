@@ -86,4 +86,6 @@
     <string name="azul_not_my_turn">还没轮到你</string>
     <!-- 本轮已经在结算（引擎那 1.5 秒） -->
     <string name="azul_settling">这一轮正在结算，等一下</string>
+    <!-- 还没选砖就先点行 -->
+    <string name="azul_pick_first">先点一块砖，再点这一行</string>
 </resources>

@@ -1,11 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!--
-      花砖的五种颜色 + 先手砖。
+      对局页的"桌面"配色：暖沙灰打底，越往里越亮，视线自然落在我自己的棋盘上。
 
+      全套 UI **只做日间一套**（`App.onCreate` 里锁了 MODE_NIGHT_NO）：
+      系统开深色也不会切，所以这里不需要配套的 values-night。
+    -->
+    <color name="azul_table_bg">#D6CAB8</color>
+    <color name="azul_center_bg">#E7DDCD</color>
+    <color name="azul_board_bg">#F8F3EA</color>
+    <color name="azul_card_bg">#FDFAF3</color>
+
+    <!-- 勾缝：格子线 / 描边 / 中间那列三角形 -->
+    <color name="azul_grout">#7D6F5E</color>
+
+    <!-- 强调色：轮次点、可选行的描边。刻意选一个和五种砖都不撞的青绿 -->
+    <color name="azul_accent">#1F7A72</color>
+
+    <!-- 空格子：勾缝色压低透明度，浅底上只是"这里有个凹槽" -->
+    <color name="azul_slot">#337D6F5E</color>
+
+    <!--
+      五种砖 + 先手砖。
       顺序和 `:game-core` 的 `Tile` 枚举（Blue/Yellow/Red/Black/White）一致：
-      墙面的拉丁方（`AzulWall.tileColIdx`）就是按这个顺序算 offset 的，
-      所以这里改顺序不会出错（取色走枚举），但**看着要能对上**。
+      墙面的拉丁方（`AzulWall.tileColIdx`）就是按这个顺序算 offset 的。
 
       现在是纯色块：`AzulTileCell.bitmap` 那条通道留着，
       将来有纹理（`builtin:azul.*`）只换那一层，布局一行都不用改。
@@ -14,10 +32,7 @@
     <color name="azul_tile_yellow">#D8A32E</color>
     <color name="azul_tile_red">#BE4230</color>
     <color name="azul_tile_black">#2C323D</color>
-    <!-- 白砖要"偏象牙"，别用纯白：浅色主题下纯白块会糊在背景里 -->
+    <!-- 白砖要"偏象牙"，别用纯白：瓷白底座上纯白块会糊在一起 -->
     <color name="azul_tile_white">#E4DAC2</color>
     <color name="azul_tile_first">#7A8391</color>
-
-    <!-- 空格子：半透明黑。深浅主题下都只是"比底色深一点"，但得看得见（惩罚区小号排版就靠它）。 -->
-    <color name="azul_slot">#33000000</color>
 </resources>

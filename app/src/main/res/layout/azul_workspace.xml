@@ -20,6 +20,8 @@
         android:id="@+id/azulWorkspaceBoard"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@drawable/bg_azul_board"
+        android:gravity="center_horizontal"
         android:orientation="horizontal">
 
         <!--

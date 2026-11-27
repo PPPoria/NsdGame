@@ -1,5 +1,6 @@
 package com.ppporia.nsdgames
 
+import androidx.appcompat.app.AppCompatDelegate
 import com.poria.base.BaseApp
 import com.poria.netnsd.Session
 
@@ -9,11 +10,17 @@ import com.poria.netnsd.Session
  * 继承 [BaseApp] 之后自动获得：DSManager 初始化、debug 下的 StrictMode。
  * 别忘了在 AndroidManifest 的 `<application android:name=".App">` 里注册。
  *
- * 这里只多放一样东西：[session]——**进程里唯一的那条连接**。
- * 页面之间不传递链路，房间页/对局页各自的 ViewModel 都从 `App.session.connection` 拿，
- * 所以"房间 → 对局"这种换页不需要把 socket 交给谁，它本来就没跟着页面走。
+ * 这里只多放两样东西：[session]——**进程里唯一的那条连接**；
+ * 以及**强制日间模式**（见 [onCreate]）。
  */
 class App : BaseApp() {
+
+    override fun onCreate() {
+        super.onCreate()
+        // 全套 UI 只按日间做一套（暖沙桌面那套配色）。系统开深色时也不切，
+        // 免得出现"配色只有浅色、文字却跟着变白"的半成品。要做深色时删掉这一行再加 values-night 即可。
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+    }
 
     companion object {
 

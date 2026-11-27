@@ -111,10 +111,10 @@ class AzulRedundantLayout @JvmOverloads constructor(
         applyTileClick()
     }
 
-    /** 高亮选中那一色（统计形态下亮的是统计块里的色块）。 */
+    /** 给选中的那一色加流光（统计形态下亮的是统计块里的色块）。 */
     fun setSelected(paint: AzulTilePaint?) {
         shown.forEach { (cell, shownPaint) ->
-            cell.isHighlight = paint != null && shownPaint == paint
+            cell.isShimmer = paint != null && shownPaint == paint
         }
     }
 

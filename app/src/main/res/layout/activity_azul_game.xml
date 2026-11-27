@@ -14,26 +14,35 @@
     android:id="@+id/main"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/azul_table_bg"
     android:orientation="vertical"
     android:paddingStart="@dimen/space_s"
     android:paddingEnd="@dimen/space_s"
     tools:context=".ui.azul.AzulGameActivity">
 
-    <!-- 1. 其他玩家（最多三个，横着一排等分屏宽；没有滑动，尽量把棋盘撑大） -->
+    <!--
+      1. 其他玩家（最多三个，横着一排等分屏宽；没有滑动）
+         这一块是整页**唯一高度可变**的区域：下面的公共区和我的操作区都被钉了固定高度，
+         剩下的都给它，卡片在里面垂直居中。
+    -->
     <LinearLayout
         android:id="@+id/azulOthers"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
         android:orientation="horizontal" />
 
-    <!-- 2. 公共区：盘子在上，中央区在下 -->
+    <!-- 2. 公共区：盘子在上，中央区在下。底板比桌面亮一档 -->
     <LinearLayout
         android:id="@+id/azulGainTile"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="@dimen/space_s"
         android:layout_weight="1"
-        android:orientation="vertical">
+        android:background="@drawable/bg_azul_center"
+        android:orientation="vertical"
+        android:padding="@dimen/space_s">
 
         <com.ppporia.nsdgames.ui.azul.AzulPlatesLayout
             android:id="@+id/azulPlates"

@@ -44,6 +44,35 @@ class AzulPlatesLayout @JvmOverloads constructor(
     private var slotCount = 0
 
     /**
+     * 指定盘里砖的大小（0 = 按剩余空间自动决定）。
+     *
+     * 对局页会把"盘子里 / 中央区 / 我的棋盘"三处的砖钉成同一个尺寸：
+     * 盘子直径由砖高反推（[AzulPlateLayout.diameterForTile]），列数按宽度能摆几个算。
+     */
+    var tileSize: Int = 0
+        set(value) {
+            if (field != value) {
+                field = value
+                requestLayout()
+            }
+        }
+
+    /** 给定砖高时，这一片盘子要占多高（列数按给定宽度能摆几个算）。 */
+    fun gridHeightForTile(tile: Int, width: Int = this.width): Int = plan(tile, width).second
+
+    /**
+     * 排版计划：[tile] 固定时算出 (盘径, 需要的高度)。
+     * 列数**优先一行多摆**（宽优先），所以平板那种宽屏会自然摊成 4~5 列两行。
+     */
+    private fun plan(tile: Int, width: Int): Pair<Int, Int> {
+        val slots = maxOf(slotCount, 1)
+        val diameter = AzulPlateLayout.diameterForTile(tile)
+        val columns = ((width + gap) / (diameter + gap)).coerceIn(1, slots)
+        val rows = (slots + columns - 1) / columns
+        return diameter to (rows * diameter + (rows - 1).coerceAtLeast(0) * gap)
+    }
+
+    /**
      * **按本局最大盘子数排版**，而不是按"现在还剩几个"。
      *
      * 一轮里盘子会一个个被拿走（9 → 8 → … → 0），按剩余数量算的话每一手盘子都会变大，
@@ -98,22 +127,36 @@ class AzulPlatesLayout @JvmOverloads constructor(
             return
         }
 
-        var bestColumns = 1
-        var bestCell = 0
-        for (c in 1..slots) {
-            val r = (slots + c - 1) / c
-            val cellWidth = (width - gap * (c - 1)) / c
-            val cellHeight = (height - gap * (r - 1)) / r
-            val cell = minOf(cellWidth, cellHeight)
-            if (cell > bestCell) {
-                bestCell = cell
-                bestColumns = c
+        if (tileSize > 0) {
+            // 砖高被钉死了：盘径由它反推，列数按宽度摊开；高度不够才压一压（兜底）
+            val (diameter, needed) = plan(tileSize, width)
+            val plannedColumns = ((width + gap) / (diameter + gap)).coerceIn(1, slots)
+            val plannedRows = (slots + plannedColumns - 1) / plannedColumns
+            columns = plannedColumns
+            rows = plannedRows
+            plateSize = if (needed <= height) {
+                diameter
+            } else {
+                ((height - (plannedRows - 1).coerceAtLeast(0) * gap) / plannedRows).coerceAtLeast(1)
             }
+        } else {
+            // 没指定砖高：老规矩，挑"格子边长最大"的那种分法
+            var bestColumns = 1
+            var bestCell = 0
+            for (c in 1..slots) {
+                val r = (slots + c - 1) / c
+                val cellWidth = (width - gap * (c - 1)) / c
+                val cellHeight = (height - gap * (r - 1)) / r
+                val cell = minOf(cellWidth, cellHeight)
+                if (cell > bestCell) {
+                    bestCell = cell
+                    bestColumns = c
+                }
+            }
+            columns = bestColumns
+            rows = (slots + bestColumns - 1) / bestColumns
+            plateSize = bestCell
         }
-
-        columns = bestColumns
-        rows = (slots + bestColumns - 1) / bestColumns
-        plateSize = bestCell
 
         val spec = MeasureSpec.makeMeasureSpec(plateSize, MeasureSpec.EXACTLY)
         visible.forEach { it.measure(spec, spec) }
